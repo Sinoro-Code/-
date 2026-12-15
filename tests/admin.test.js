@@ -68,6 +68,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     const html = await res.text();
     assert.ok(html.includes('即庫系統 · 資料後台'));
     assert.ok(html.includes('/js/admin.js'));
+    assert.equal(html.includes('version-chip'), false);
+    assert.equal(html.includes('latency-pill'), false);
+    assert.equal(html.includes('btn-new-product'), false);
+    assert.equal(html.includes('pagination-range'), false);
+    assert.equal(html.includes('query-perf-note'), false);
 
     const jsRes = await fetch(`${baseUrl}/js/admin.js`);
     assert.equal(jsRes.status, 200);

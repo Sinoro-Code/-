@@ -92,24 +92,10 @@
     }, isError ? 4500 : 2800);
   }
 
-  function updateLatencyFromResponse(res) {
-    if (!res || !res.headers) return;
-    var st = res.headers.get('server-timing');
-    var xCache = res.headers.get('x-cache');
-    var pill = $('latency-pill');
-    if (!pill || !st) return;
-    var m = /dur=([0-9.]+)/.exec(st);
-    if (m) {
-      var label = m[1] + ' ms' + (xCache === 'HIT' ? ' · HIT' : '');
-      pill.textContent = label;
-    }
-  }
-
   async function apiFetch(url, options) {
     var opts = options ? Object.assign({}, options) : {};
     opts.credentials = 'same-origin';
     var res = await fetch(url, opts);
-    updateLatencyFromResponse(res);
     if (res.status === 401) {
       state.auth.pinRequired = true;
       state.auth.authenticated = false;
@@ -155,7 +141,6 @@
 
   async function checkAuthStatus() {
     var res = await fetch('/api/admin/auth/status', { credentials: 'same-origin' });
-    updateLatencyFromResponse(res);
     var data = await res.json();
     state.auth = {
       pinRequired: Boolean(data.pinRequired),
@@ -290,11 +275,8 @@
     if (state.productsCacheKey === key && state.productsEtag) {
       headers['If-None-Match'] = state.productsEtag;
     }
-    var started = performance.now();
     var res = await apiFetch('/api/admin/products?' + key, { headers: headers });
     if (res.status === 304) {
-      var clientMs304 = (performance.now() - started).toFixed(1);
-      $('query-perf-note').textContent = 'ETag 304 未異動 · ' + clientMs304 + ' ms';
       return;
     }
     if (!res.ok) return;
@@ -302,11 +284,6 @@
     state.productsCacheKey = key;
     state.productsEtag = etag || '';
     var data = await res.json();
-    var clientMs = (performance.now() - started).toFixed(1);
-    var srvTiming = res.headers.get('server-timing') || '';
-    var srvMatch = /dur=([0-9.]+)/.exec(srvTiming);
-    var srvMs = srvMatch ? srvMatch[1] : '--';
-    var xCache = res.headers.get('x-cache') || '';
 
     state.items = Array.isArray(data.items) ? data.items : [];
     state.total = Number(data.total) || 0;
@@ -314,7 +291,7 @@
     state.totalPages = Number(data.totalPages) || 1;
 
     renderInventoryTable();
-    renderPagination(srvMs, clientMs, xCache, data.revision);
+    renderPagination();
   }
 
   async function loadSummaryAndProducts() {
@@ -426,16 +403,10 @@
     updateBatchBar();
   }
 
-  function renderPagination(srvMs, clientMs, xCache, revision) {
-    var start = state.total === 0 ? 0 : (state.page - 1) * state.limit + 1;
-    var end = Math.min(state.total, state.page * state.limit);
-    $('pagination-range').textContent =
-      '顯示第 ' + start + '–' + end + ' 筆，共 ' + state.total.toLocaleString('zh-TW') + ' 筆';
+  function renderPagination() {
     $('page-indicator').textContent = '第 ' + state.page + ' / ' + state.totalPages + ' 頁';
     $('btn-prev-page').disabled = state.page <= 1;
     $('btn-next-page').disabled = state.page >= state.totalPages;
-    $('query-perf-note').textContent =
-      '伺服器 ' + srvMs + ' ms · 往返 ' + clientMs + ' ms' + (xCache ? ' (' + xCache + ')' : '') + ' · Rev #' + (revision || 0);
   }
 
   // --------------------------------------------------------------------------
@@ -674,33 +645,6 @@
         showToast(err.message || '開啟詳情失敗', true);
       }
     }
-  }
-
-  function openNewProductDrawer() {
-    state.drawerMode = 'create';
-    state.drawerProductId = null;
-    state.drawerProduct = null;
-
-    $('drawer-title').textContent = '新增建檔商品';
-    $('drawer-meta-line').textContent = '快速建檔模式';
-    $('drawer-cv-badge').textContent = '儲存後可於此補拍/上傳相片';
-
-    $('drawer-product-form').reset();
-    $('edit-id').value = '';
-    $('edit-price').value = '0';
-    $('edit-cost').value = '0';
-    $('edit-stock').value = '10';
-    $('edit-min-stock').value = '5';
-    $('edit-unit').value = '件';
-    $('edit-category').value = '一般商品';
-    $('edit-location').value = 'A-01';
-
-    $('btn-drawer-delete').classList.add('hidden');
-    $('drawer-new-photo-note').classList.remove('hidden');
-    $('drawer-photo-grid').innerHTML = '';
-    $('drawer-photo-grid').classList.add('hidden');
-    $('product-drawer-backdrop').classList.remove('hidden');
-    setTimeout(function () { $('edit-name').focus(); }, 30);
   }
 
   function closeDrawer() {
@@ -1332,7 +1276,6 @@
     });
 
     // Drawer
-    $('btn-new-product').addEventListener('click', openNewProductDrawer);
     $('btn-close-drawer').addEventListener('click', closeDrawer);
     $('btn-drawer-cancel').addEventListener('click', closeDrawer);
     $('product-drawer-backdrop').addEventListener('click', function (e) {
