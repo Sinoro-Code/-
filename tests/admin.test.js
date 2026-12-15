@@ -1,0 +1,613 @@
+'use strict';
+
+const { describe, it, before, after, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('zlib');
+
+// 1x1 transparent WebP binary in base64
+const TINY_WEBP_B64 = 'UklGRlYAAABXRUJQVlA4IEoAAADQAQCdASoBAAEAAUAmJaQAA3AA/vuUAAA=';
+const TINY_WEBP_DATA_URI = `data:image/webp;base64,${TINY_WEBP_B64}`;
+// Second distinct 1x1 red PNG
+const TINY_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+const TINY_PNG_DATA_URI = `data:image/png;base64,${TINY_PNG_B64}`;
+
+describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync', () => {
+  let tmpDir;
+  let serverMod;
+  let baseUrl;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jiku-admin-test-'));
+    process.env.VISIONPOS_DATA_DIR = tmpDir;
+    delete process.env.VISIONPOS_ADMIN_PIN;
+
+    const serverPath = require.resolve('../server.js');
+    delete require.cache[serverPath];
+    serverMod = require('../server.js');
+    serverMod.adminAuth.resetStateForTests();
+
+    await new Promise((resolve) => {
+      serverMod.server.listen(0, '127.0.0.1', () => {
+        const addr = serverMod.server.address();
+        baseUrl = `http://127.0.0.1:${addr.port}`;
+        resolve();
+      });
+    });
+  });
+
+  after(async () => {
+    delete process.env.VISIONPOS_ADMIN_PIN;
+    delete process.env.GDRIVE_API_BASE;
+    if (serverMod && serverMod.adminAuth) {
+      serverMod.adminAuth.resetStateForTests();
+    }
+    if (serverMod && serverMod.server) {
+      await new Promise((resolve) => serverMod.server.close(resolve));
+    }
+    delete process.env.VISIONPOS_DATA_DIR;
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  beforeEach(() => {
+    delete process.env.VISIONPOS_ADMIN_PIN;
+    serverMod.adminAuth.resetStateForTests();
+  });
+
+  it('serves /admin HTML page and Brotli/Gzip static assets cleanly', async () => {
+    const res = await fetch(`${baseUrl}/admin`);
+    assert.equal(res.status, 200);
+    assert.ok((res.headers.get('content-type') || '').includes('text/html'));
+    const html = await res.text();
+    assert.ok(html.includes('即庫系統 · 資料後台'));
+    assert.ok(html.includes('/js/admin.js'));
+
+    const jsRes = await fetch(`${baseUrl}/js/admin.js`);
+    assert.equal(jsRes.status, 200);
+    assert.ok((jsRes.headers.get('content-type') || '').includes('application/javascript'));
+  });
+
+  it('externalizes data URIs to deduplicated immutable /api/media files, hydrates backups, and GCs orphans', async () => {
+    // 1. Two products sharing the exact same image must deduplicate to a single media file
+    const p1Res = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'media-p1',
+        name: '圖檔外置商品一',
+        price: 120,
+        stock: 8,
+        photoSlots: [TINY_WEBP_DATA_URI],
+        photoFullSlots: [TINY_WEBP_DATA_URI]
+      })
+    });
+    assert.equal(p1Res.status, 201);
+    const p1Body = await p1Res.json();
+    const mediaUrl1 = p1Body.product.photoFullSlots[0];
+    assert.match(mediaUrl1, /^\/api\/media\/[a-f0-9]{24}\.webp$/);
+
+    const p2Res = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'media-p2',
+        name: '圖檔外置商品二',
+        price: 150,
+        stock: 4,
+        photoSlots: [TINY_WEBP_DATA_URI],
+        photoFullSlots: [TINY_WEBP_DATA_URI]
+      })
+    });
+    assert.equal(p2Res.status, 201);
+    const p2Body = await p2Res.json();
+    assert.equal(p2Body.product.photoFullSlots[0], mediaUrl1);
+
+    // Verify only 1 file created in data/media
+    const mediaFiles = fs.readdirSync(path.join(tmpDir, 'media'));
+    assert.equal(mediaFiles.length, 1);
+
+    // 2. Serve binary media with immutable Cache-Control and ETag 304
+    const mRes = await fetch(`${baseUrl}${mediaUrl1}`);
+    assert.equal(mRes.status, 200);
+    assert.equal(mRes.headers.get('content-type'), 'image/webp');
+    assert.equal(mRes.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    const etag = mRes.headers.get('etag');
+    assert.ok(etag);
+    const buf = Buffer.from(await mRes.arrayBuffer());
+    assert.deepEqual(buf, Buffer.from(TINY_WEBP_B64, 'base64'));
+
+    const m304 = await fetch(`${baseUrl}${mediaUrl1}`, { headers: { 'If-None-Match': etag } });
+    assert.equal(m304.status, 304);
+
+    // Block path traversal on /api/media
+    const travRes = await fetch(`${baseUrl}/api/media/..%2fstore.json`);
+    assert.equal(travRes.status, 403);
+
+    // 3. Hydrate /api/backup back to self-contained base64 data URI
+    const bakRes = await fetch(`${baseUrl}/api/backup`);
+    assert.equal(bakRes.status, 200);
+    const bakJson = await bakRes.json();
+    const bakP1 = bakJson.products.find((p) => p.id === 'media-p1');
+    assert.equal(bakP1.photoFullSlots[0], TINY_WEBP_DATA_URI);
+
+    // 4. Create an orphan media file via PNG upload then delete both reference or upload distinct and replace
+    const upRes = await fetch(`${baseUrl}/api/admin/products/media-p1/photos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slotIndex: 1,
+        fullDataUrl: TINY_PNG_DATA_URI,
+        thumbDataUrl: TINY_PNG_DATA_URI
+      })
+    });
+    assert.equal(upRes.status, 200);
+    const upData = await upRes.json();
+    const pngUrl = upData.product.photoFullSlots[1];
+    assert.match(pngUrl, /^\/api\/media\/[a-f0-9]{24}\.png$/);
+    assert.equal(fs.readdirSync(path.join(tmpDir, 'media')).length, 2);
+
+    // Delete PNG slot 1 -> orphan file remains until GC runs
+    const delSlotRes = await fetch(`${baseUrl}/api/admin/products/media-p1/photos/1`, {
+      method: 'DELETE'
+    });
+    assert.equal(delSlotRes.status, 200);
+    const delSlotData = await delSlotRes.json();
+    assert.equal(delSlotData.product.photoFullSlots[1], null);
+
+    const gcRes = await fetch(`${baseUrl}/api/admin/media/gc`, { method: 'POST' });
+    assert.equal(gcRes.status, 200);
+    const gcData = await gcRes.json();
+    assert.equal(gcData.deletedFiles, 1);
+    assert.ok(gcData.freedBytes > 0);
+    assert.equal(gcData.remainingFiles, 1);
+  });
+
+  it('provides O(1) indexed search, filtering, sorting, pagination, lean rows, ETag 304, and <50ms at 1000 items', async () => {
+    await fetch(`${baseUrl}/api/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ products: [] })
+    });
+
+    const today = new Date();
+    const fmtDate = (offsetDays) => {
+      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offsetDays);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
+    const batch = [];
+    for (let i = 0; i < 1000; i++) {
+      let stock = 25 + (i % 50);
+      let expiryDate = fmtDate(180);
+      let category = i % 2 === 0 ? '飲料' : '零食';
+      let thumbnail = i % 10 === 0 ? '' : TINY_WEBP_DATA_URI;
+      if (i === 1) {
+        stock = 2; // low_stock (minStock 5)
+        category = '特調';
+        expiryDate = fmtDate(-2); // expired
+      } else if (i === 2) {
+        stock = 0; // out_of_stock + low_stock
+        expiryDate = fmtDate(7); // soon (within 30d)
+      }
+      batch.push({
+        id: `perf-${i}`,
+        sku: `SKU-${String(i).padStart(4, '0')}`,
+        barcode: i === 1 ? '4710999888777' : '',
+        name: i === 1 ? '黃金烏龍拿鐵' : `測試商品-${i}`,
+        category,
+        price: 30 + (i % 100),
+        cost: 15,
+        stock,
+        minStock: 5,
+        location: `B-${(i % 20) + 1}`,
+        expiryDate,
+        thumbnail,
+        descriptors: ['q1:heavy-vec-1', 'q1:heavy-vec-2'],
+        neuralDescriptors: ['N2:heavy-neural'],
+        photoFullSlots: i % 10 === 0 ? [] : [TINY_WEBP_DATA_URI],
+        updatedAt: 1700000000000 + i
+      });
+    }
+
+    const bulkRes = await fetch(`${baseUrl}/api/products/bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ products: batch })
+    });
+    assert.equal(bulkRes.status, 200);
+
+    // Summary check
+    const sumRes = await fetch(`${baseUrl}/api/admin/summary`);
+    assert.equal(sumRes.status, 200);
+    const sum = await sumRes.json();
+    assert.equal(sum.totalProducts, 1000);
+    assert.equal(sum.lowStockCount, 2);
+    assert.equal(sum.outOfStockCount, 1);
+    assert.equal(sum.expiredCount, 1);
+    assert.equal(sum.expiringSoonCount, 1);
+    assert.equal(sum.noPhotoCount, 100);
+
+    // Search + speed benchmark (< 50ms uncached across 1,000 products)
+    const t0 = performance.now();
+    const listRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('黃金 4710999')}&limit=25`);
+    const elapsedUncached = performance.now() - t0;
+    assert.equal(listRes.status, 200);
+    assert.ok(elapsedUncached < 50, `Expected < 50ms search over 1000 items, took ${elapsedUncached.toFixed(2)}ms`);
+
+    const listData = await listRes.json();
+    assert.equal(listData.total, 1);
+    assert.equal(listData.items[0].id, 'perf-1');
+    assert.equal(listData.items[0].stockStatus, 'low');
+    assert.equal(listData.items[0].expiryStatus, 'expired');
+    assert.equal(listData.items[0].descriptorCount, 2);
+    assert.equal(listData.items[0].neuralCount, 1);
+    // Lean projection omits heavy arrays
+    assert.equal(listData.items[0].descriptors, undefined);
+    assert.equal(listData.items[0].neuralDescriptors, undefined);
+    assert.equal(listData.items[0].photoFullSlots, undefined);
+    assert.equal(listData.items[0].photoSlots, undefined);
+
+    // ETag 304 cache hit + timing
+    const etag = listRes.headers.get('etag');
+    assert.ok(etag);
+    const cachedHitRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('黃金 4710999')}&limit=25`, {
+      headers: { 'If-None-Match': etag }
+    });
+    assert.equal(cachedHitRes.status, 304);
+    assert.equal(cachedHitRes.headers.get('x-cache'), 'HIT');
+
+    // Filter checks: out_of_stock, expiring, no_photo, sort stock_asc
+    const outRes = await (await fetch(`${baseUrl}/api/admin/products?filter=out_of_stock`)).json();
+    assert.equal(outRes.total, 1);
+    assert.equal(outRes.items[0].id, 'perf-2');
+
+    const expRes = await (await fetch(`${baseUrl}/api/admin/products?filter=expiring&sort=expiry_asc`)).json();
+    assert.equal(expRes.total, 2);
+    assert.equal(expRes.items[0].id, 'perf-1');
+    assert.equal(expRes.items[1].id, 'perf-2');
+
+    const noPhotoRes = await (await fetch(`${baseUrl}/api/admin/products?filter=no_photo`)).json();
+    assert.equal(noPhotoRes.total, 100);
+
+    // Mutation bumps revision and invalidates old ETag
+    await fetch(`${baseUrl}/api/products/perf-1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stock: 30 })
+    });
+    const afterMutateRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('黃金 4710999')}&limit=25`, {
+      headers: { 'If-None-Match': etag }
+    });
+    assert.equal(afterMutateRes.status, 200);
+    const afterMutate = await afterMutateRes.json();
+    assert.equal(afterMutate.items[0].stock, 30);
+    assert.equal(afterMutate.items[0].stockStatus, 'ok');
+  });
+
+  it('supports atomic batch updates, CSV formula-safe export, and RFC 4180 CSV import', async () => {
+    await fetch(`${baseUrl}/api/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        products: [
+          { id: 'b-1', sku: 'SKU-B1', name: '=CMD()', price: 100, stock: 10, minStock: 5, category: 'A' },
+          { id: 'b-2', sku: 'SKU-B2', name: '普通商品,含逗號', price: 200, stock: 4, minStock: 5, category: 'B' }
+        ]
+      })
+    });
+
+    // Batch stock adjust
+    const batchAdj = await fetch(`${baseUrl}/api/admin/products/batch`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: ['b-1', 'b-2'], action: 'adjust_stock', value: 5 })
+    });
+    assert.equal(batchAdj.status, 200);
+    const batchAdjData = await batchAdj.json();
+    assert.equal(batchAdjData.affectedCount, 2);
+
+    const b1Detail = await (await fetch(`${baseUrl}/api/admin/products/b-1`)).json();
+    assert.equal(b1Detail.product.stock, 15);
+
+    // Export CSV with BOM & formula neutralization
+    const expRes = await fetch(`${baseUrl}/api/admin/products/export.csv`);
+    assert.equal(expRes.status, 200);
+    const csvBuf = Buffer.from(await expRes.arrayBuffer());
+    assert.deepEqual(Array.from(csvBuf.subarray(0, 3)), [0xef, 0xbb, 0xbf]);
+    const csvOut = csvBuf.toString('utf8');
+    assert.ok(csvOut.startsWith('\uFEFFID,商品編號(SKU),'));
+    assert.ok(csvOut.includes('"\'=CMD()"'));
+    assert.ok(csvOut.includes('"普通商品,含逗號"'));
+
+    // Import CSV (upserts SKU-B1, creates new row with quoted comma spec, skips bad row without name)
+    const importCsvPayload = [
+      '商品編號(SKU),品名,類別,售價,成本,存量,備註',
+      'SKU-B1,=CMD()更新,更新類,120,60,99,"第一行說明,逗號測試"',
+      'SKU-NEW,"新品,手工焙茶",茶飲,85,40,12,"含""雙引號""備註"',
+      'SKU-BAD,,飲品,50,20,5,缺少品名應跳過'
+    ].join('\r\n');
+
+    const impRes = await fetch(`${baseUrl}/api/admin/products/import.csv`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csv: importCsvPayload })
+    });
+    assert.equal(impRes.status, 200);
+    const impData = await impRes.json();
+    assert.equal(impData.created, 1);
+    assert.equal(impData.updated, 1);
+    assert.equal(impData.skipped, 1);
+    assert.equal(impData.errors[0].row, 4);
+
+    const b1After = await (await fetch(`${baseUrl}/api/admin/products/b-1`)).json();
+    assert.equal(b1After.product.price, 120);
+    assert.equal(b1After.product.stock, 99);
+    assert.equal(b1After.product.category, '更新類');
+
+    // Batch delete b-2
+    const batchDel = await fetch(`${baseUrl}/api/admin/products/batch`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: ['b-2'], action: 'delete' })
+    });
+    assert.equal(batchDel.status, 200);
+    const b2Missing = await fetch(`${baseUrl}/api/admin/products/b-2`);
+    assert.equal(b2Missing.status, 404);
+  });
+
+  it('enforces PIN login sessions, 401 gating on /api/admin/*, 429 brute-force limit, and telemetry metrics', async () => {
+    process.env.VISIONPOS_ADMIN_PIN = '1357';
+
+    // Unauthenticated admin request returns 401
+    const unauthRes = await fetch(`${baseUrl}/api/admin/products`);
+    assert.equal(unauthRes.status, 401);
+
+    const statusUnauth = await (await fetch(`${baseUrl}/api/admin/auth/status`)).json();
+    assert.equal(statusUnauth.pinRequired, true);
+    assert.equal(statusUnauth.authenticated, false);
+
+    // X-Admin-Pin header still accepted
+    const headerOk = await fetch(`${baseUrl}/api/admin/telemetry`, {
+      headers: { 'x-admin-pin': '1357' }
+    });
+    assert.equal(headerOk.status, 200);
+    const tel = await headerOk.json();
+    assert.equal(tel.ok, true);
+    assert.ok(tel.memory && tel.memory.rssMB > 0);
+    assert.ok(tel.latency && tel.latency.totalRequests > 0);
+    assert.ok(tel.storage && typeof tel.storage.mediaFileCount === 'number');
+
+    // Valid PIN login sets HttpOnly SameSite=Strict cookie
+    const loginRes = await fetch(`${baseUrl}/api/admin/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: '1357' })
+    });
+    assert.equal(loginRes.status, 200);
+    const setCookie = loginRes.headers.get('set-cookie') || '';
+    assert.ok(setCookie.includes('jiku_admin_sid='));
+    assert.ok(setCookie.includes('HttpOnly'));
+    const cookiePair = setCookie.split(';')[0];
+
+    // Cookie unlocks /api/admin/*
+    const cookieSummary = await fetch(`${baseUrl}/api/admin/summary`, {
+      headers: { Cookie: cookiePair }
+    });
+    assert.equal(cookieSummary.status, 200);
+
+    // Logout destroys session
+    const logoutRes = await fetch(`${baseUrl}/api/admin/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: cookiePair }
+    });
+    assert.equal(logoutRes.status, 200);
+    const afterLogout = await fetch(`${baseUrl}/api/admin/summary`, {
+      headers: { Cookie: cookiePair }
+    });
+    assert.equal(afterLogout.status, 401);
+
+    // 8 bad attempts -> 9th attempt triggers 429 rate limit
+    for (let i = 0; i < 8; i++) {
+      const badLogin = await fetch(`${baseUrl}/api/admin/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: '0000' })
+      });
+      assert.equal(badLogin.status, 403);
+    }
+    const lockedRes = await fetch(`${baseUrl}/api/admin/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: '1357' })
+    });
+    assert.equal(lockedRes.status, 429);
+  });
+
+  it('syncs compressed portable backups to/from mock Google Drive API via RS256 JWT without leaking private keys', async () => {
+    const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+
+    // Local mock Google Drive & OAuth2 server
+    const driveFiles = new Map();
+    let nextFileCounter = 1;
+    let createCalls = 0;
+    let patchCalls = 0;
+
+    const mockDriveServer = http.createServer(async (req, res) => {
+      const urlObj = new URL(req.url, 'http://127.0.0.1');
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const rawBody = Buffer.concat(chunks);
+
+      if (urlObj.pathname === '/token' && req.method === 'POST') {
+        const params = new URLSearchParams(rawBody.toString('utf8'));
+        assert.equal(params.get('grant_type'), 'urn:ietf:params:oauth:grant-type:jwt-bearer');
+        assert.ok(params.get('assertion'));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ access_token: 'mock-access-token-123', expires_in: 3600 }));
+        return;
+      }
+
+      if (req.headers.authorization !== 'Bearer mock-access-token-123') {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+
+      // Check file accessibility GET /drive/v3/files/:id
+      if (urlObj.pathname.startsWith('/drive/v3/files/') && req.method === 'GET') {
+        const fid = decodeURIComponent(urlObj.pathname.slice('/drive/v3/files/'.length));
+        const entry = driveFiles.get(fid);
+        if (!entry) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'not found' }));
+          return;
+        }
+        if (urlObj.searchParams.get('alt') === 'media') {
+          res.writeHead(200, { 'Content-Type': 'application/gzip' });
+          res.end(entry.content);
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: entry.id, name: entry.name, trashed: false }));
+        return;
+      }
+
+      // List files by folder query GET /drive/v3/files
+      if (urlObj.pathname === '/drive/v3/files' && req.method === 'GET') {
+        const list = Array.from(driveFiles.values()).map((f) => ({ id: f.id, name: f.name }));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ files: list }));
+        return;
+      }
+
+      // Create multipart upload POST /upload/drive/v3/files
+      if (urlObj.pathname === '/upload/drive/v3/files' && req.method === 'POST') {
+        createCalls++;
+        const ctype = req.headers['content-type'] || '';
+        const bMatch = /boundary=([^;\s]+)/i.exec(ctype);
+        assert.ok(bMatch);
+        const boundary = bMatch[1];
+        const marker = Buffer.from(`Content-Type: application/gzip\r\n\r\n`, 'utf8');
+        const endBoundary = Buffer.from(`\r\n--${boundary}--`, 'utf8');
+        const startIdx = rawBody.indexOf(marker) + marker.length;
+        const endIdx = rawBody.indexOf(endBoundary, startIdx);
+        const gzContent = rawBody.subarray(startIdx, endIdx);
+
+        const fid = `mock-gd-file-${nextFileCounter++}`;
+        driveFiles.set(fid, { id: fid, name: '即庫系統-資料庫備份.json.gz', content: Buffer.from(gzContent) });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: fid, name: '即庫系統-資料庫備份.json.gz' }));
+        return;
+      }
+
+      // In-place overwrite PATCH /upload/drive/v3/files/:id
+      if (urlObj.pathname.startsWith('/upload/drive/v3/files/') && req.method === 'PATCH') {
+        patchCalls++;
+        const fid = decodeURIComponent(urlObj.pathname.slice('/upload/drive/v3/files/'.length));
+        const entry = driveFiles.get(fid);
+        if (!entry) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'not found' }));
+          return;
+        }
+        entry.content = Buffer.from(rawBody);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: fid, name: entry.name }));
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise((resolve) => mockDriveServer.listen(0, '127.0.0.1', resolve));
+    const mockAddr = mockDriveServer.address();
+    const mockBase = `http://127.0.0.1:${mockAddr.port}`;
+    process.env.GDRIVE_API_BASE = mockBase;
+
+    try {
+      // Seed product with externalized image
+      await fetch(`${baseUrl}/api/reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          products: [
+            {
+              id: 'gd-prod-1',
+              name: '雲端同步測試商品',
+              price: 250,
+              stock: 18,
+              photoSlots: [TINY_WEBP_DATA_URI],
+              photoFullSlots: [TINY_WEBP_DATA_URI]
+            }
+          ]
+        })
+      });
+
+      const saJson = JSON.stringify({
+        type: 'service_account',
+        project_id: 'jiku-mock',
+        client_email: 'jiku-bot@jiku-mock.iam.gserviceaccount.com',
+        private_key: privPem
+      });
+
+      // 1. Save config and assert private key is NEVER leaked back
+      const cfgRes = await fetch(`${baseUrl}/api/admin/gdrive/config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serviceAccountJson: saJson,
+          folderId: 'mock-folder-001',
+          autoSyncIntervalSec: 0
+        })
+      });
+      assert.equal(cfgRes.status, 200);
+      const cfgRaw = await cfgRes.text();
+      assert.equal(cfgRaw.includes('PRIVATE KEY'), false);
+      const cfgData = JSON.parse(cfgRaw);
+      assert.equal(cfgData.gdrive.configured, true);
+      assert.equal(cfgData.gdrive.principal, 'jiku-bot@jiku-mock.iam.gserviceaccount.com');
+
+      // 2. First push creates file with gzip-compressed hydrated snapshot
+      const push1 = await (await fetch(`${baseUrl}/api/admin/gdrive/push`, { method: 'POST' })).json();
+      assert.equal(push1.ok, true);
+      assert.equal(createCalls, 1);
+      assert.equal(patchCalls, 0);
+
+      const storedBuf = driveFiles.get(push1.fileId).content;
+      const decompressed = JSON.parse(zlib.gunzipSync(storedBuf).toString('utf8'));
+      assert.equal(decompressed.products[0].photoFullSlots[0], TINY_WEBP_DATA_URI);
+
+      // 3. Second push overwrites in-place via PATCH
+      const push2 = await (await fetch(`${baseUrl}/api/admin/gdrive/push`, { method: 'POST' })).json();
+      assert.equal(push2.ok, true);
+      assert.equal(createCalls, 1);
+      assert.equal(patchCalls, 1);
+
+      // 4. Wipe local store, then pull from Google Drive & verify restoration + media re-externalization
+      await fetch(`${baseUrl}/api/reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ products: [] })
+      });
+      const pullRes = await (await fetch(`${baseUrl}/api/admin/gdrive/pull`, { method: 'POST' })).json();
+      assert.equal(pullRes.ok, true);
+      assert.equal(pullRes.restoredProducts, 1);
+
+      const restored = await (await fetch(`${baseUrl}/api/admin/products/gd-prod-1`)).json();
+      assert.equal(restored.product.name, '雲端同步測試商品');
+      assert.match(restored.product.photoFullSlots[0], /^\/api\/media\/[a-f0-9]{24}\.webp$/);
+    } finally {
+      delete process.env.GDRIVE_API_BASE;
+      await new Promise((resolve) => mockDriveServer.close(resolve));
+    }
+  });
+});

@@ -34,3 +34,24 @@ bash build-apk.sh
 # 一鍵同步 HTML + APK 至 Google 雲端硬碟 (原地更新並清理重複舊檔) 與 GitHub
 bash sync.sh
 ```
+
+## 極速網頁資料後台 (`/admin`)
+
+啟動 `node server.js` 後，除了前台掃描畫面 (`http://localhost:3000/`) 外，同時提供零相依、低記憶體佔用與亞毫秒反應速度的網頁資料管理後台 (`http://localhost:3000/admin`)：
+
+- **二進位圖檔外置與 O(1) 記憶體索引**：高解析度實拍原圖自動以 SHA-256 去重並外置為 `data/media/<hash>.<ext>` 搭配不可變 HTTP 快取 (`immutable`)；清單查詢與統計 KPI 皆走記憶體索引、ETag `304` 與預先壓縮的 Brotli / Gzip 回應快取。
+- **核心後台功能**：管理員 PIN 碼登入驗證 (`HttpOnly` Cookie Session 與暴力破解限流)、行內即時改價/盤點/效期維護、低庫存與效期預警、批次庫存/類別調整、十宮格原圖上傳刪除與孤兒圖檔垃圾回收 (GC)、公式防禦 CSV 批次匯出入、完整 `.json` 可攜備份還原，以及多裝置 SSE 即時同步與資源延遲監控。
+- **Google 雲端硬碟備份同步**：後台可一鍵或定時將完整資料庫以 `.json.gz` 原地覆寫備份至 Google Drive 資料夾（或從雲端一鍵還原）。
+
+### 常用環境變數設定
+
+| 環境變數 | 說明 | 預設值 |
+| :--- | :--- | :--- |
+| `PORT` | 伺服器監聽埠號 | `3000` |
+| `VISIONPOS_DATA_DIR` | 資料庫 (`store.json` / `media/`) 存放目錄 | `./data` |
+| `VISIONPOS_ADMIN_PIN` | 管理員登入與敏感操作保護 PIN 碼 | 未設定（免密碼模式） |
+| `GDRIVE_SERVICE_ACCOUNT_JSON` | Google Service Account 金鑰 JSON（亦可於 `/admin` 介面貼上設定） | 未設定 |
+| `GDRIVE_FOLDER_ID` | Google Drive 備份目標資料夾 ID | `1v9enQ0C-naqv4HCX1zn_p4Wt7NPiOJnd` |
+| `GDRIVE_BACKUP_FILE_ID` | 指定原地覆寫的雲端備份檔案 ID（選填） | 自動比對檔名 |
+| `GDRIVE_AUTO_SYNC_INTERVAL_SEC` | 背景自動檢查異動並備份的間隔秒數（`0` 為關閉，啟用最低 `30`） | `0` |
+

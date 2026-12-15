@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>即庫系統 · 極速資料管理後台</title>
+  <meta name="description" content="即庫系統輕量化網頁資料管理後台：亞毫秒索引查詢、行內快速盤點、十宮格相片維護、CSV 匯出入與 Google Drive 自動備份同步。" />
+  <meta name="theme-color" content="#0d1117" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/css/admin.css?v=390" />
+</head>
+<body>
+  <header class="admin-topbar">
+    <div class="topbar-brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
+          <path d="m3.3 7 8.7 5 8.7-5"></path>
+          <path d="M12 22V12"></path>
+        </svg>
+      </div>
+      <div class="brand-title-group">
+        <h1>即庫系統 · 資料後台</h1>
+        <span class="version-chip">v3.9.0</span>
+      </div>
+    </div>
+
+    <nav class="topbar-tabs" role="tablist" aria-label="後台功能分頁">
+      <button type="button" class="nav-tab active" role="tab" aria-selected="true" data-view="inventory" id="tab-inventory">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 6h18"></path>
+          <path d="M3 12h18"></path>
+          <path d="M3 18h18"></path>
+        </svg>
+        <span>庫存總表</span>
+      </button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" data-view="sync" id="tab-sync">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="17 8 12 3 7 8"></polyline>
+          <line x1="12" y1="3" x2="12" y2="15"></line>
+        </svg>
+        <span>匯出入與雲端</span>
+      </button>
+      <button type="button" class="nav-tab" role="tab" aria-selected="false" data-view="telemetry" id="tab-telemetry">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+        </svg>
+        <span>效能與裝置</span>
+      </button>
+    </nav>
+
+    <div class="topbar-actions">
+      <div class="status-cluster" aria-live="polite">
+        <span class="status-pill" id="sse-pill" title="伺服器即時同步狀態">
+          <span class="status-dot" id="sse-dot"></span>
+          <span id="sse-label">連線中</span>
+        </span>
+        <span class="latency-pill" id="latency-pill" title="最近一次 API 伺服器處理耗時">-- ms</span>
+      </div>
+      <a href="/" class="btn btn-ghost btn-sm" id="btn-open-scanner" title="前往前台掃描畫面">前台掃描</a>
+      <button type="button" class="btn btn-primary btn-sm" id="btn-new-product">+ 新增商品</button>
+      <button type="button" class="btn btn-ghost btn-sm hidden" id="btn-auth-logout">登出鎖定</button>
+    </div>
+  </header>
+
+  <main class="admin-main">
+    <!-- VIEW 1: Inventory Table & Inline Editor -->
+    <section id="view-inventory" class="admin-view" aria-label="庫存總表">
+      <div class="kpi-strip" id="kpi-strip">
+        <button type="button" class="kpi-card active" data-filter="all" id="kpi-card-all">
+          <span class="kpi-label">全部建檔商品</span>
+          <strong class="kpi-val" id="kpi-total-products">--</strong>
+          <span class="kpi-sub" id="kpi-total-units">總庫存 -- 件</span>
+        </button>
+        <button type="button" class="kpi-card" data-filter="all" id="kpi-card-value">
+          <span class="kpi-label">庫存銷售總值</span>
+          <strong class="kpi-val" id="kpi-total-value">NT$ --</strong>
+          <span class="kpi-sub" id="kpi-total-cost">進貨成本 NT$ --</span>
+        </button>
+        <button type="button" class="kpi-card warn" data-filter="low_stock" id="kpi-card-low">
+          <span class="kpi-label">低庫存預警</span>
+          <strong class="kpi-val" id="kpi-low-stock">--</strong>
+          <span class="kpi-sub">點擊篩選需補貨</span>
+        </button>
+        <button type="button" class="kpi-card danger" data-filter="out_of_stock" id="kpi-card-out">
+          <span class="kpi-label">零庫存缺貨</span>
+          <strong class="kpi-val" id="kpi-out-stock">--</strong>
+          <span class="kpi-sub">點擊篩選缺貨商品</span>
+        </button>
+        <button type="button" class="kpi-card warn" data-filter="expiring" id="kpi-card-expiry">
+          <span class="kpi-label">效期預警</span>
+          <strong class="kpi-val" id="kpi-expiry-alert">--</strong>
+          <span class="kpi-sub" id="kpi-expiry-sub">已逾期 -- · 即期 --</span>
+        </button>
+      </div>
+
+      <div class="toolbar-card">
+        <div class="search-wrap">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="search" id="search-input" class="control-input search-input" placeholder="搜尋品名 / SKU / 條碼 / 儲位 / 類別（按 / 聚焦）" autocomplete="off" />
+          <button type="button" class="btn-clear-search hidden" id="btn-clear-search" aria-label="清除搜尋">&times;</button>
+        </div>
+
+        <div class="toolbar-selects">
+          <select id="filter-category" class="control-select" aria-label="依類別篩選">
+            <option value="all">全部類別</option>
+          </select>
+          <select id="filter-status" class="control-select" aria-label="依狀態篩選">
+            <option value="all">全部狀態</option>
+            <option value="low_stock">低庫存預警</option>
+            <option value="out_of_stock">零庫存缺貨</option>
+            <option value="expiring">效期預警 (30天內/逾期)</option>
+            <option value="expired">已過期商品</option>
+            <option value="no_photo">無實拍相片</option>
+          </select>
+          <select id="sort-select" class="control-select" aria-label="排序方式">
+            <option value="updated_desc">最近更新優先</option>
+            <option value="name_asc">品名排序 (A→Z)</option>
+            <option value="stock_asc">庫存由少到多</option>
+            <option value="stock_desc">庫存由多到少</option>
+            <option value="price_desc">售價由高到低</option>
+            <option value="price_asc">售價由低到高</option>
+            <option value="expiry_asc">效期最近優先</option>
+          </select>
+          <select id="limit-select" class="control-select compact" aria-label="每頁筆數">
+            <option value="25">25 筆/頁</option>
+            <option value="50" selected>50 筆/頁</option>
+            <option value="100">100 筆/頁</option>
+            <option value="200">200 筆/頁</option>
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-list" title="重新整理清單">重整</button>
+        </div>
+      </div>
+
+      <div class="batch-bar hidden" id="batch-bar" aria-live="polite">
+        <span class="batch-count" id="batch-selected-label">已選取 0 筆</span>
+        <div class="batch-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-adjust">加減庫存</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-set-stock">指定庫存</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-set-min">設定安全庫存</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-batch-category">變更類別</button>
+          <button type="button" class="btn btn-danger btn-sm" id="btn-batch-delete">批次刪除</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-batch-clear">取消選取</button>
+        </div>
+      </div>
+
+      <div class="table-shell">
+        <div class="table-scroll">
+          <table class="inventory-table" id="inventory-table">
+            <thead>
+              <tr>
+                <th class="col-check"><input type="checkbox" id="chk-select-all" aria-label="全選本頁商品" /></th>
+                <th class="col-product">商品資訊</th>
+                <th class="col-num">售價</th>
+                <th class="col-num">成本</th>
+                <th class="col-stock">存量 / 安全線</th>
+                <th class="col-expiry">效期</th>
+                <th class="col-meta">狀態 / 特徵</th>
+                <th class="col-actions">操作</th>
+              </tr>
+            </thead>
+            <tbody id="inventory-tbody"></tbody>
+          </table>
+        </div>
+        <div class="empty-state hidden" id="inventory-empty">
+          <p class="empty-title">目前沒有符合條件的商品資料</p>
+          <p class="empty-sub">可使用「+ 新增商品」、透過 CSV 批次匯入，或從 Google Drive 還原既有備份。</p>
+        </div>
+      </div>
+
+      <div class="pagination-bar">
+        <div class="pagination-info">
+          <span id="pagination-range">共 0 筆資料</span>
+          <span class="perf-tag" id="query-perf-note">索引待命中</span>
+        </div>
+        <div class="pagination-controls">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-prev-page" disabled>上一頁</button>
+          <span class="page-indicator" id="page-indicator">第 1 / 1 頁</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-next-page" disabled>下一頁</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: Import / Export & Google Drive Sync -->
+    <section id="view-sync" class="admin-view hidden" aria-label="匯出入與雲端">
+      <div class="sync-grid">
+        <!-- Card 1: CSV / Excel Import & Export -->
+        <article class="panel-card">
+          <header class="card-header">
+            <div>
+              <h2>CSV / Excel 批次匯出入</h2>
+              <p class="card-desc">含 UTF-8 BOM 與試算表公式防禦，可用於大量改價、盤點及批次新增商品。</p>
+            </div>
+          </header>
+          <div class="card-body stack-gap">
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-export-products-csv">匯出商品清冊 (.csv)</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-export-orders-csv">匯出交易紀錄 (.csv)</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-download-csv-template">下載匯入範本</button>
+            </div>
+            <div class="upload-box">
+              <label class="field-label" for="csv-file-input">選擇本機 CSV 檔案進行新增 / 更新（依 ID、SKU 或條碼自動比對）</label>
+              <div class="upload-row">
+                <input type="file" id="csv-file-input" accept=".csv,text/csv" class="file-input" />
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-import-csv">執行匯入</button>
+              </div>
+              <div id="csv-import-result" class="status-box hidden" aria-live="polite"></div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 2: Full Portable JSON Backup & Restore -->
+        <article class="panel-card">
+          <header class="card-header">
+            <div>
+              <h2>完整系統備份與還原 (.json)</h2>
+              <p class="card-desc">匯出包會將外置高解析度圖檔重新封裝為單一可攜備份檔，含商品、相片、視覺特徵與訂單。</p>
+            </div>
+          </header>
+          <div class="card-body stack-gap">
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-download-json-backup">下載完整系統備份 (.json)</button>
+            </div>
+            <div class="upload-box">
+              <label class="field-label" for="json-restore-input">從 JSON 備份檔還原整個資料庫（會自動將圖檔外置至磁碟）</label>
+              <div class="upload-row">
+                <input type="file" id="json-restore-input" accept=".json,application/json" class="file-input" />
+                <button type="button" class="btn btn-danger btn-sm" id="btn-restore-json">還原覆寫資料庫</button>
+              </div>
+              <div id="json-restore-result" class="status-box hidden" aria-live="polite"></div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 3: Google Drive Cloud Auto-Backup & Restore -->
+        <article class="panel-card panel-card-wide">
+          <header class="card-header">
+            <div>
+              <h2>Google 雲端硬碟自動備份與還原</h2>
+              <p class="card-desc">零套件直連 Google Drive API，自動 Gzip 壓縮並原地覆寫備份檔案（不重複產生垃圾檔）。</p>
+            </div>
+            <span class="badge" id="gdrive-badge">尚未設定</span>
+          </header>
+          <div class="card-body stack-gap">
+            <div class="drive-status-grid">
+              <div class="stat-cell">
+                <span class="stat-label">授權帳號</span>
+                <strong class="stat-value mono" id="gd-principal">--</strong>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">目標資料夾 / 備份檔</span>
+                <strong class="stat-value" id="gd-target">--</strong>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">上次同步時間與方向</span>
+                <strong class="stat-value" id="gd-last-sync">尚無紀錄</strong>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">同步壓縮大小 / 資料狀態</span>
+                <strong class="stat-value" id="gd-sync-meta">--</strong>
+              </div>
+            </div>
+
+            <div id="gd-error-banner" class="alert-banner hidden" role="alert"></div>
+
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-gdrive-push">立即備份至 Google Drive</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-gdrive-pull">從 Google Drive 還原</button>
+              <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm hidden" id="link-gdrive-folder">開啟雲端資料夾</a>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-gdrive-config">連線與排程設定</button>
+            </div>
+
+            <form id="gdrive-config-form" class="config-panel hidden">
+              <div class="form-grid-2">
+                <div class="field-group full">
+                  <label class="field-label" for="gd-cfg-sa-json">Google Service Account / OAuth JSON 金鑰（若已設定欲沿用請留空）</label>
+                  <textarea id="gd-cfg-sa-json" class="control-textarea mono" rows="3" placeholder='貼上 Service Account JSON 內容（本機以 0600 權限保存且不會回傳私鑰給瀏覽器）'></textarea>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="gd-cfg-folder-id">Google Drive 資料夾 ID</label>
+                  <input type="text" id="gd-cfg-folder-id" class="control-input mono" placeholder="1v9enQ0C-naqv4HCX1zn_p4Wt7NPiOJnd" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="gd-cfg-file-id">指定備份檔案 ID（選填，留空將依檔名比對）</label>
+                  <input type="text" id="gd-cfg-file-id" class="control-input mono" placeholder="自動探索或填入既有檔案 ID" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="gd-cfg-filename">備份檔名</label>
+                  <input type="text" id="gd-cfg-filename" class="control-input" placeholder="即庫系統-資料庫備份.json.gz" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="gd-cfg-interval">背景自動同步頻率</label>
+                  <select id="gd-cfg-interval" class="control-select">
+                    <option value="0">關閉自動排程（僅手動觸發）</option>
+                    <option value="60">每 1 分鐘檢查異動並自動備份</option>
+                    <option value="300">每 5 分鐘檢查異動並自動備份</option>
+                    <option value="900">每 15 分鐘檢查異動並自動備份</option>
+                    <option value="3600">每 1 小時檢查異動並自動備份</option>
+                  </select>
+                </div>
+              </div>
+              <div class="btn-row end">
+                <button type="button" class="btn btn-ghost btn-sm danger-text" id="btn-gdrive-clear-creds">清除已儲存金鑰</button>
+                <button type="submit" class="btn btn-primary btn-sm" id="btn-gdrive-save">儲存同步設定</button>
+              </div>
+            </form>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- VIEW 3: Hardware Resource, Latency & Connected Devices Telemetry -->
+    <section id="view-telemetry" class="admin-view hidden" aria-label="效能與裝置">
+      <div class="telemetry-grid">
+        <article class="panel-card">
+          <header class="card-header">
+            <h2>硬體資源與記憶體佔用</h2>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-telemetry">立即更新</button>
+          </header>
+          <div class="card-body stack-gap">
+            <div class="metric-row">
+              <span>常駐記憶體 (RSS)</span>
+              <strong class="mono" id="tel-rss">-- MB</strong>
+            </div>
+            <div class="meter-track"><div class="meter-fill" id="tel-rss-bar" style="width: 0%"></div></div>
+            <div class="metric-row">
+              <span>V8 Heap 使用量</span>
+              <strong class="mono" id="tel-heap">-- MB</strong>
+            </div>
+            <div class="metric-row">
+              <span>事件迴圈延遲 (Event Loop Lag)</span>
+              <strong class="mono" id="tel-lag">-- ms</strong>
+            </div>
+            <div class="metric-row">
+              <span>執行環境與運行時間</span>
+              <strong class="mono" id="tel-runtime">--</strong>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel-card">
+          <header class="card-header">
+            <h2>API 讀取速度與快取效率</h2>
+          </header>
+          <div class="card-body stack-gap">
+            <div class="metric-pairs">
+              <div class="stat-cell">
+                <span class="stat-label">P50 中位數延遲</span>
+                <strong class="stat-value mono" id="tel-p50">-- ms</strong>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">P95 尾端延遲</span>
+                <strong class="stat-value mono" id="tel-p95">-- ms</strong>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">快取命中率</span>
+                <strong class="stat-value mono" id="tel-hit-rate">-- %</strong>
+              </div>
+              <div class="stat-cell">
+                <span class="stat-label">累計請求 / 索引版次</span>
+                <strong class="stat-value mono" id="tel-req-rev">--</strong>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="panel-card">
+          <header class="card-header">
+            <h2>磁碟資料與二進位圖檔分離</h2>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-media-gc">清理孤兒圖檔</button>
+          </header>
+          <div class="card-body stack-gap">
+            <div class="metric-row">
+              <span>核心索引檔 (<span class="mono">store.json</span>)</span>
+              <strong class="mono" id="tel-store-bytes">--</strong>
+            </div>
+            <div class="metric-row">
+              <span>外置高解析度原圖 (<span class="mono">data/media</span>)</span>
+              <strong class="mono" id="tel-media-stats">--</strong>
+            </div>
+            <div class="metric-row">
+              <span>商品總數 / 近期訂單數</span>
+              <strong class="mono" id="tel-counts">--</strong>
+            </div>
+            <div class="metric-row">
+              <span>資料儲存目錄</span>
+              <strong class="mono truncate" id="tel-data-dir">--</strong>
+            </div>
+            <div id="media-gc-result" class="status-box hidden" aria-live="polite"></div>
+          </div>
+        </article>
+
+        <article class="panel-card panel-card-wide">
+          <header class="card-header">
+            <h2>目前即時連線終端設備 (<span id="tel-clients-count">0</span>)</h2>
+          </header>
+          <div class="card-body">
+            <div class="table-scroll">
+              <table class="inventory-table compact-table">
+                <thead>
+                  <tr>
+                    <th>節點 ID</th>
+                    <th>設備類型</th>
+                    <th>連線時間</th>
+                    <th>最後活躍</th>
+                  </tr>
+                </thead>
+                <tbody id="devices-tbody">
+                  <tr><td colspan="4" class="muted-cell">目前尚無連線中的終端設備</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- Slide-over Product Detail & 10-Slot Photo Manager Drawer -->
+  <div id="product-drawer-backdrop" class="drawer-backdrop hidden" role="presentation">
+    <aside id="product-drawer" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <header class="drawer-header">
+        <div>
+          <h2 id="drawer-title">商品詳情與相片管理</h2>
+          <p class="drawer-sub mono" id="drawer-meta-line">--</p>
+        </div>
+        <button type="button" class="btn-icon" id="btn-close-drawer" aria-label="關閉詳情面板">&times;</button>
+      </header>
+
+      <div class="drawer-body">
+        <div class="drawer-section">
+          <div class="section-head">
+            <h3>基本庫存欄位</h3>
+            <span class="fingerprint-badge" id="drawer-cv-badge">視覺特徵 -- · 神經向量 --</span>
+          </div>
+          <form id="drawer-product-form" class="form-grid-2">
+            <input type="hidden" id="edit-id" />
+            <div class="field-group full">
+              <label class="field-label" for="edit-name">品名 <span class="req">*</span></label>
+              <input type="text" id="edit-name" class="control-input" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-sku">商品編號 (SKU)</label>
+              <input type="text" id="edit-sku" class="control-input mono" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-barcode">國際條碼 / QR</label>
+              <input type="text" id="edit-barcode" class="control-input mono" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-category">類別</label>
+              <input type="text" id="edit-category" class="control-input" placeholder="一般商品" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-location">儲位 / 貨架</label>
+              <input type="text" id="edit-location" class="control-input" placeholder="A-01" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-price">售價 (NT$)</label>
+              <input type="number" step="0.01" min="0" id="edit-price" class="control-input mono" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-cost">成本 (NT$)</label>
+              <input type="number" step="0.01" min="0" id="edit-cost" class="control-input mono" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-stock">存量</label>
+              <input type="number" min="0" step="1" id="edit-stock" class="control-input mono" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-min-stock">安全庫存預警線</label>
+              <input type="number" min="0" step="1" id="edit-min-stock" class="control-input mono" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-unit">單位</label>
+              <input type="text" id="edit-unit" class="control-input" placeholder="件" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="edit-expiry">效期 (YYYY-MM-DD)</label>
+              <input type="text" id="edit-expiry" class="control-input mono" placeholder="2027-12-31" />
+            </div>
+            <div class="field-group full">
+              <label class="field-label" for="edit-spec">規格 / 備註</label>
+              <textarea id="edit-spec" class="control-textarea" rows="2"></textarea>
+            </div>
+          </form>
+        </div>
+
+        <div class="drawer-section" id="drawer-photos-section">
+          <div class="section-head">
+            <h3>十宮格相片原圖管理 (1–10 槽位)</h3>
+            <span class="muted-hint">上傳時自動壓縮產生 128px 縮圖與高解析外置檔</span>
+          </div>
+          <p class="drawer-new-note hidden" id="drawer-new-photo-note">請先儲存新增的商品，即可在此上傳與管理最多 10 張實拍原圖。</p>
+          <div class="photo-slots-grid" id="drawer-photo-grid"></div>
+          <input type="file" id="slot-file-input" accept="image/*" class="hidden" />
+        </div>
+      </div>
+
+      <footer class="drawer-footer">
+        <button type="button" class="btn btn-danger btn-sm" id="btn-drawer-delete">刪除商品</button>
+        <div class="drawer-footer-right">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-drawer-cancel">取消</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-drawer-save">儲存變更</button>
+        </div>
+      </footer>
+    </aside>
+  </div>
+
+  <!-- PIN Login Gate Overlay -->
+  <div id="pin-gate-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-gate-title">
+    <form class="modal-card pin-card" id="pin-login-form">
+      <h2 id="pin-gate-title">管理員身分驗證</h2>
+      <p class="modal-desc">此伺服器已啟用 <span class="mono">VISIONPOS_ADMIN_PIN</span> 保護，請輸入管理員 PIN 碼以進入後台。</p>
+      <div class="field-group">
+        <label class="field-label" for="pin-input">管理員 PIN 碼</label>
+        <input type="password" inputmode="numeric" id="pin-input" class="control-input mono" placeholder="請輸入 PIN 碼" autocomplete="current-password" required />
+      </div>
+      <p class="pin-error hidden" id="pin-error-msg" role="alert"></p>
+      <button type="submit" class="btn btn-primary" id="btn-pin-submit">解鎖進入後台</button>
+    </form>
+  </div>
+
+  <!-- Full-Resolution Photo Lightbox Modal -->
+  <div id="lightbox-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="相片原圖預覽">
+    <div class="lightbox-card">
+      <button type="button" class="btn-icon lightbox-close" id="btn-close-lightbox" aria-label="關閉預覽">&times;</button>
+      <img id="lightbox-img" src="" alt="商品高解析度原圖" class="lightbox-img" />
+      <p id="lightbox-caption" class="lightbox-caption mono"></p>
+    </div>
+  </div>
+
+  <!-- Generic Confirmation & Batch Input Modal -->
+  <div id="action-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="action-modal-title">
+    <form class="modal-card" id="action-modal-form">
+      <h2 id="action-modal-title">確認操作</h2>
+      <p class="modal-desc" id="action-modal-desc"></p>
+      <div class="field-group hidden" id="action-modal-input-wrap">
+        <label class="field-label" for="action-modal-input" id="action-modal-input-label">數值</label>
+        <input type="text" id="action-modal-input" class="control-input" />
+      </div>
+      <div class="btn-row end">
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-action-cancel">取消</button>
+        <button type="submit" class="btn btn-primary btn-sm" id="btn-action-confirm">確定</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/js/admin.js?v=390"></script>
+</body>
+</html>

@@ -16,6 +16,20 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 
+const {
+  externalizeDataUri,
+  externalizeProductMedia,
+  hydrateProductMedia,
+  resolveMediaFile,
+  getMediaStats,
+  collectOrphanMedia,
+  CatalogIndex,
+  LatencyTracker
+} = require('./lib/storage-engine');
+const adminAuth = require('./lib/admin-auth');
+const csvUtils = require('./lib/csv-utils');
+const { GDriveSync } = require('./lib/gdrive-sync');
+
 const APP_VERSION = '3.9.0';
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -105,6 +119,14 @@ if (fs.existsSync(DB_FILE)) {
   }
 }
 
+for (const p of store.products) {
+  externalizeProductMedia(p, DATA_DIR);
+}
+
+const catalogIndex = new CatalogIndex();
+catalogIndex.rebuild(store.products);
+const latencyTracker = new LatencyTracker();
+
 // Serialized debounced async disk write with rolling .bak backup to avoid data loss on crashes
 let saveTimer = null;
 let isWritingDisk = false;
@@ -144,6 +166,7 @@ function flushDiskWriteSync() {
     saveTimer = null;
   }
   try {
+    catalogIndex.rebuild(store.products);
     const payloadStr = JSON.stringify(store);
     const tmpFile = DB_FILE + '.tmp';
     fs.writeFileSync(tmpFile, payloadStr, 'utf8');
@@ -163,6 +186,9 @@ function scheduleSave() {
     saveTimer = null;
     flushDiskWrite();
   }, 150);
+  if (typeof saveTimer.unref === 'function') {
+    saveTimer.unref();
+  }
 }
 
 function getLocalDayKey(ts = Date.now()) {
@@ -182,12 +208,19 @@ function appendOrderJsonl(order) {
 }
 
 function checkAdminAuth(req) {
-  const requiredPin = process.env.VISIONPOS_ADMIN_PIN;
-  if (!requiredPin) return true;
-  const provided = String((req.headers && req.headers['x-admin-pin']) || '');
-  const hashProvided = crypto.createHash('sha256').update(provided, 'utf8').digest();
-  const hashExpected = crypto.createHash('sha256').update(String(requiredPin), 'utf8').digest();
-  return crypto.timingSafeEqual(hashProvided, hashExpected);
+  return adminAuth.isAuthenticated(req).ok;
+}
+
+function buildBackupSnapshot() {
+  return {
+    ok: true,
+    schemaVersion: 2,
+    version: APP_VERSION,
+    exportedAt: Date.now(),
+    updatedAt: store.updatedAt,
+    products: store.products.map((p) => hydrateProductMedia(p, DATA_DIR)),
+    orders: store.orders
+  };
 }
 
 // Active SSE Clients for instant cross-device synchronization
@@ -208,8 +241,16 @@ function broadcastEvent(type, payload) {
   }
 }
 
+const gdriveSync = new GDriveSync(DATA_DIR, {
+  buildSnapshot: buildBackupSnapshot,
+  onStatusChange: (status) => {
+    broadcastEvent('gdrive_status', { gdrive: status });
+  }
+});
+gdriveSync.restartAutoSyncTimer(() => store.updatedAt);
+
 // Heartbeat every 25s to keep SSE connections alive with minimal network traffic
-setInterval(() => {
+const sseHeartbeatTimer = setInterval(() => {
   for (const res of sseClients) {
     try {
       res.write(': ping\n\n');
@@ -217,7 +258,8 @@ setInterval(() => {
       sseClients.delete(res);
     }
   }
-}, 25000).unref();
+}, 25000);
+sseHeartbeatTimer.unref();
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -236,7 +278,17 @@ const MIME_TYPES = {
 const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.json', '.svg', '.csv']);
 const staticAssetCache = new Map();
 
-function sendJSON(res, statusCode, data) {
+function recordRequestTiming(req, headers, cacheState = null) {
+  if (!req || !req._startNs) return 0;
+  const durMs = +(Number(process.hrtime.bigint() - req._startNs) / 1e6).toFixed(3);
+  if (headers) {
+    headers['Server-Timing'] = `app;dur=${durMs.toFixed(2)}`;
+  }
+  latencyTracker.record(durMs, cacheState);
+  return durMs;
+}
+
+function sendJSON(res, statusCode, data, extraHeaders = null, cacheState = null) {
   const rawBuf = Buffer.from(JSON.stringify(data), 'utf8');
   const headers = {
     ...SECURITY_HEADERS,
@@ -245,8 +297,10 @@ function sendJSON(res, statusCode, data) {
     'Vary': 'Accept-Encoding',
     'Access-Control-Allow-Origin': getCorsOrigin(),
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Pin'
+    'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Pin',
+    ...(extraHeaders || {})
   };
+  recordRequestTiming(res.req, headers, cacheState);
 
   const acceptEnc = (res.req && res.req.headers && res.req.headers['accept-encoding']) || '';
   if (rawBuf.length > 1024) {
@@ -275,12 +329,55 @@ function sendJSON(res, statusCode, data) {
   res.end(rawBuf);
 }
 
+function sendCachedJsonEntry(req, res, entry, cacheHit) {
+  const headers = {
+    ...SECURITY_HEADERS,
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-cache',
+    'ETag': entry.etag,
+    'Vary': 'Accept-Encoding',
+    'X-Cache': cacheHit ? 'HIT' : 'MISS',
+    'Access-Control-Allow-Origin': getCorsOrigin(),
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Pin'
+  };
+
+  if (req.headers['if-none-match'] === entry.etag) {
+    recordRequestTiming(req, headers, 'hit');
+    headers['X-Cache'] = 'HIT';
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+
+  recordRequestTiming(req, headers, cacheHit ? 'hit' : 'miss');
+  const acceptEnc = (req.headers && req.headers['accept-encoding']) || '';
+  if (entry.brBuf && acceptEnc.includes('br')) {
+    headers['Content-Encoding'] = 'br';
+    headers['Content-Length'] = entry.brBuf.length;
+    res.writeHead(200, headers);
+    res.end(entry.brBuf);
+    return;
+  }
+  if (entry.gzBuf && acceptEnc.includes('gzip')) {
+    headers['Content-Encoding'] = 'gzip';
+    headers['Content-Length'] = entry.gzBuf.length;
+    res.writeHead(200, headers);
+    res.end(entry.gzBuf);
+    return;
+  }
+
+  headers['Content-Length'] = entry.rawBuf.length;
+  res.writeHead(200, headers);
+  res.end(entry.rawBuf);
+}
+
 function sendError(res, err, fallbackStatus = 400) {
   const status = err && Number.isInteger(err.statusCode) ? err.statusCode : fallbackStatus;
   return sendJSON(res, status, { ok: false, error: (err && err.message) || 'Request failed' });
 }
 
-function parseBody(req) {
+function parseRawBody(req) {
   return new Promise((resolve, reject) => {
     const maxBytes = Math.max(1024, Number(process.env.VISIONPOS_MAX_BODY_BYTES) || 8 * 1024 * 1024);
     const chunks = [];
@@ -302,13 +399,7 @@ function parseBody(req) {
     req.on('end', () => {
       if (settled) return;
       settled = true;
-      try {
-        const str = Buffer.concat(chunks).toString('utf8');
-        resolve(str ? JSON.parse(str) : {});
-      } catch (e) {
-        e.statusCode = 400;
-        reject(e);
-      }
+      resolve(Buffer.concat(chunks).toString('utf8'));
     });
     req.on('error', (err) => {
       if (settled) return;
@@ -318,7 +409,18 @@ function parseBody(req) {
   });
 }
 
+async function parseBody(req) {
+  const str = await parseRawBody(req);
+  try {
+    return str ? JSON.parse(str) : {};
+  } catch (e) {
+    e.statusCode = 400;
+    throw e;
+  }
+}
+
 const server = http.createServer(async (req, res) => {
+  req._startNs = process.hrtime.bigint();
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = urlObj.pathname;
 
@@ -362,16 +464,24 @@ const server = http.createServer(async (req, res) => {
 
     sseClients.add(res);
 
-    // Send initial state snapshot immediately on connect
+    // Send initial state snapshot immediately on connect (skip redundant catalog payload for lite=1 admin console)
+    const isLiteStream = urlObj.searchParams.get('lite') === '1';
+    const initPayload = isLiteStream
+      ? {
+          lite: true,
+          connectedClients: sseClients.size,
+          deviceNodes: Object.values(store.deviceNodes)
+        }
+      : {
+          products: store.products,
+          orders: store.orders.slice(0, 50),
+          connectedClients: sseClients.size,
+          deviceNodes: Object.values(store.deviceNodes)
+        };
     res.write(`event: init\ndata: ${JSON.stringify({
       type: 'init',
       timestamp: Date.now(),
-      payload: {
-        products: store.products,
-        orders: store.orders.slice(0, 50),
-        connectedClients: sseClients.size,
-        deviceNodes: Object.values(store.deviceNodes)
-      }
+      payload: initPayload
     })}\n\n`);
 
     broadcastEvent('devices_updated', {
@@ -423,8 +533,10 @@ const server = http.createServer(async (req, res) => {
       if ((store.products.length === 0 || body.force) && Array.isArray(body.products) && body.products.length > 0) {
         store.products = body.products
           .filter((p) => p && typeof p === 'object' && p.name)
-          .map(stripRuntimeCacheFields);
+          .map(stripRuntimeCacheFields)
+          .map((p) => externalizeProductMedia(p, DATA_DIR));
         store.version = 2;
+        catalogIndex.rebuild(store.products);
         scheduleSave();
         broadcastEvent('products_synced', { products: store.products });
       }
@@ -450,68 +562,78 @@ const server = http.createServer(async (req, res) => {
 
       if (existingIdx >= 0) {
         const existing = store.products[existingIdx];
-        const updated = {
-          ...existing,
-          ...product,
-          id: existing.id,
-          price: Number(product.price ?? existing.price),
-          cost: Number(product.cost ?? existing.cost ?? 0),
-          stock: Number(product.stock ?? existing.stock),
-          expiryDate: product.expiryDate !== undefined ? String(product.expiryDate) : (existing.expiryDate || ''),
-          minStock: Number(product.minStock ?? existing.minStock ?? 5),
-          photoSlots: Array.isArray(product.photoSlots) ? product.photoSlots : (existing.photoSlots || []),
-          photoFullSlots: Array.isArray(product.photoFullSlots) ? product.photoFullSlots : (existing.photoFullSlots || []),
-          photoDescriptorSlots: Array.isArray(product.photoDescriptorSlots)
-            ? product.photoDescriptorSlots
-            : (existing.photoDescriptorSlots || []),
-          photoNeuralSlots: Array.isArray(product.photoNeuralSlots)
-            ? product.photoNeuralSlots
-            : (existing.photoNeuralSlots || []),
-          descriptors: Array.isArray(product.descriptors) && product.descriptors.length > 0
-            ? product.descriptors
-            : existing.descriptors,
-          neuralDescriptors: Array.isArray(product.neuralDescriptors)
-            ? product.neuralDescriptors
-            : (existing.neuralDescriptors || []),
-          descriptorVersion: product.descriptorVersion || existing.descriptorVersion || 5,
-          isCameraRegistered: Boolean(product.isCameraRegistered ?? existing.isCameraRegistered),
-          updatedAt: now
-        };
+        const updated = externalizeProductMedia(
+          {
+            ...existing,
+            ...product,
+            id: existing.id,
+            price: Number(product.price ?? existing.price),
+            cost: Number(product.cost ?? existing.cost ?? 0),
+            stock: Number(product.stock ?? existing.stock),
+            expiryDate: product.expiryDate !== undefined ? String(product.expiryDate) : (existing.expiryDate || ''),
+            minStock: hasFiniteNumber(product.minStock)
+              ? Number(product.minStock)
+              : (hasFiniteNumber(existing.minStock) ? Number(existing.minStock) : 5),
+            photoSlots: Array.isArray(product.photoSlots) ? product.photoSlots : (existing.photoSlots || []),
+            photoFullSlots: Array.isArray(product.photoFullSlots) ? product.photoFullSlots : (existing.photoFullSlots || []),
+            photoDescriptorSlots: Array.isArray(product.photoDescriptorSlots)
+              ? product.photoDescriptorSlots
+              : (existing.photoDescriptorSlots || []),
+            photoNeuralSlots: Array.isArray(product.photoNeuralSlots)
+              ? product.photoNeuralSlots
+              : (existing.photoNeuralSlots || []),
+            descriptors: Array.isArray(product.descriptors) && product.descriptors.length > 0
+              ? product.descriptors
+              : existing.descriptors,
+            neuralDescriptors: Array.isArray(product.neuralDescriptors)
+              ? product.neuralDescriptors
+              : (existing.neuralDescriptors || []),
+            descriptorVersion: product.descriptorVersion || existing.descriptorVersion || 5,
+            isCameraRegistered: Boolean(product.isCameraRegistered ?? existing.isCameraRegistered),
+            updatedAt: now
+          },
+          DATA_DIR
+        );
         store.products[existingIdx] = updated;
+        catalogIndex.onProductUpsert(updated, store.products);
         scheduleSave();
         broadcastEvent('product_upserted', { product: updated });
         return sendJSON(res, 200, { ok: true, product: updated, mode: 'updated' });
       } else {
-        const newProduct = {
-          id: product.id || ('prd-' + now.toString(36) + '-' + crypto.randomBytes(2).toString('hex')),
-          sku: product.sku || ('SKU-' + String(store.products.length + 101).padStart(4, '0')),
-          barcode: product.barcode || '',
-          name: String(product.name).trim(),
-          category: product.category || '一般商品',
-          price: Number(product.price) || 0,
-          cost: Number(product.cost) || 0,
-          stock: hasFiniteNumber(product.stock) ? Number(product.stock) : 10,
-          expiryDate: product.expiryDate ? String(product.expiryDate).trim() : '',
-          minStock: hasFiniteNumber(product.minStock) ? Number(product.minStock) : 5,
-          unit: product.unit || '件',
-          location: product.location || 'A-01',
-          spec: product.spec || '',
-          description: product.description || '',
-          thumbnail: product.thumbnail || '',
-          photoSlots: Array.isArray(product.photoSlots) ? product.photoSlots : [],
-          photoFullSlots: Array.isArray(product.photoFullSlots) ? product.photoFullSlots : [],
-          photoDescriptorSlots: Array.isArray(product.photoDescriptorSlots) ? product.photoDescriptorSlots : [],
-          photoNeuralSlots: Array.isArray(product.photoNeuralSlots) ? product.photoNeuralSlots : [],
-          descriptors: Array.isArray(product.descriptors) ? product.descriptors : [],
-          neuralDescriptors: Array.isArray(product.neuralDescriptors) ? product.neuralDescriptors : [],
-          descriptorVersion: product.descriptorVersion || 5,
-          isCameraRegistered: Boolean(product.isCameraRegistered),
-          colorAccent: product.colorAccent || '#10b981',
-          virtualPresetId: product.virtualPresetId || null,
-          createdAt: now,
-          updatedAt: now
-        };
+        const newProduct = externalizeProductMedia(
+          {
+            id: product.id || ('prd-' + now.toString(36) + '-' + crypto.randomBytes(2).toString('hex')),
+            sku: product.sku || ('SKU-' + String(store.products.length + 101).padStart(4, '0')),
+            barcode: product.barcode || '',
+            name: String(product.name).trim(),
+            category: product.category || '一般商品',
+            price: Number(product.price) || 0,
+            cost: Number(product.cost) || 0,
+            stock: hasFiniteNumber(product.stock) ? Number(product.stock) : 10,
+            expiryDate: product.expiryDate ? String(product.expiryDate).trim() : '',
+            minStock: hasFiniteNumber(product.minStock) ? Number(product.minStock) : 5,
+            unit: product.unit || '件',
+            location: product.location || 'A-01',
+            spec: product.spec || '',
+            description: product.description || '',
+            thumbnail: product.thumbnail || '',
+            photoSlots: Array.isArray(product.photoSlots) ? product.photoSlots : [],
+            photoFullSlots: Array.isArray(product.photoFullSlots) ? product.photoFullSlots : [],
+            photoDescriptorSlots: Array.isArray(product.photoDescriptorSlots) ? product.photoDescriptorSlots : [],
+            photoNeuralSlots: Array.isArray(product.photoNeuralSlots) ? product.photoNeuralSlots : [],
+            descriptors: Array.isArray(product.descriptors) ? product.descriptors : [],
+            neuralDescriptors: Array.isArray(product.neuralDescriptors) ? product.neuralDescriptors : [],
+            descriptorVersion: product.descriptorVersion || 5,
+            isCameraRegistered: Boolean(product.isCameraRegistered),
+            colorAccent: product.colorAccent || '#10b981',
+            virtualPresetId: product.virtualPresetId || null,
+            createdAt: now,
+            updatedAt: now
+          },
+          DATA_DIR
+        );
         store.products.unshift(newProduct);
+        catalogIndex.onProductUpsert(newProduct, store.products);
         scheduleSave();
         broadcastEvent('product_upserted', { product: newProduct });
         return sendJSON(res, 201, { ok: true, product: newProduct, mode: 'created' });
@@ -526,7 +648,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const id = decodeURIComponent(pathname.slice('/api/products/'.length));
       const body = stripRuntimeCacheFields(await parseBody(req));
-      const product = store.products.find((p) => p.id === id);
+      const product = catalogIndex.findById(id) || store.products.find((p) => p.id === id);
       if (!product) {
         return sendJSON(res, 404, { ok: false, error: '找不到該產品' });
       }
@@ -537,8 +659,13 @@ const server = http.createServer(async (req, res) => {
       }
       if (typeof body.price === 'number') product.price = Math.max(0, body.price);
       if (typeof body.cost === 'number') product.cost = Math.max(0, body.cost);
+      if (hasFiniteNumber(body.minStock)) product.minStock = Math.max(0, Number(body.minStock));
       if (typeof body.expiryDate === 'string') product.expiryDate = body.expiryDate.trim();
       if (typeof body.name === 'string' && body.name.trim()) product.name = body.name.trim();
+      if (typeof body.category === 'string') product.category = body.category.trim() || '一般商品';
+      if (typeof body.sku === 'string') product.sku = body.sku.trim();
+      if (typeof body.barcode === 'string') product.barcode = body.barcode.trim();
+      if (typeof body.unit === 'string') product.unit = body.unit.trim() || '件';
       if (typeof body.location === 'string') product.location = body.location;
       if (typeof body.spec === 'string') product.spec = body.spec;
       if (Array.isArray(body.descriptors) && body.descriptors.length > 0) {
@@ -562,8 +689,10 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(body.photoNeuralSlots)) product.photoNeuralSlots = body.photoNeuralSlots;
       if (typeof body.descriptorVersion === 'number') product.descriptorVersion = body.descriptorVersion;
       if (body.thumbnail) product.thumbnail = body.thumbnail;
+      externalizeProductMedia(product, DATA_DIR);
       product.updatedAt = Date.now();
 
+      catalogIndex.onProductUpsert(product, store.products);
       scheduleSave();
       broadcastEvent('product_upserted', { product });
       return sendJSON(res, 200, { ok: true, product });
@@ -590,65 +719,74 @@ const server = http.createServer(async (req, res) => {
         if (idx >= 0) {
           const existing = store.products[idx];
           if (!item.updatedAt || !existing.updatedAt || item.updatedAt >= existing.updatedAt) {
-            store.products[idx] = {
-              ...existing,
-              ...item,
-              id: existing.id,
-              price: hasFiniteNumber(item.price) ? Number(item.price) : (Number(existing.price) || 0),
-              cost: hasFiniteNumber(item.cost) ? Number(item.cost) : (Number(existing.cost) || 0),
-              stock: hasStock ? Number(item.stock) : (Number(existing.stock) || 0),
-              expiryDate: item.expiryDate !== undefined ? String(item.expiryDate) : (existing.expiryDate || ''),
-              photoSlots: Array.isArray(item.photoSlots) ? item.photoSlots : (existing.photoSlots || []),
-              photoFullSlots: Array.isArray(item.photoFullSlots) ? item.photoFullSlots : (existing.photoFullSlots || []),
-              photoDescriptorSlots: Array.isArray(item.photoDescriptorSlots)
-                ? item.photoDescriptorSlots
-                : (existing.photoDescriptorSlots || []),
-              photoNeuralSlots: Array.isArray(item.photoNeuralSlots)
-                ? item.photoNeuralSlots
-                : (existing.photoNeuralSlots || []),
-              descriptors:
-                Array.isArray(item.descriptors) && item.descriptors.length > 0
-                  ? item.descriptors
-                  : existing.descriptors,
-              neuralDescriptors: Array.isArray(item.neuralDescriptors)
-                ? item.neuralDescriptors
-                : (existing.neuralDescriptors || []),
-              descriptorVersion: item.descriptorVersion || existing.descriptorVersion || 5,
-              updatedAt: item.updatedAt || now
-            };
+            store.products[idx] = externalizeProductMedia(
+              {
+                ...existing,
+                ...item,
+                id: existing.id,
+                price: hasFiniteNumber(item.price) ? Number(item.price) : (Number(existing.price) || 0),
+                cost: hasFiniteNumber(item.cost) ? Number(item.cost) : (Number(existing.cost) || 0),
+                stock: hasStock ? Number(item.stock) : (Number(existing.stock) || 0),
+                expiryDate: item.expiryDate !== undefined ? String(item.expiryDate) : (existing.expiryDate || ''),
+                photoSlots: Array.isArray(item.photoSlots) ? item.photoSlots : (existing.photoSlots || []),
+                photoFullSlots: Array.isArray(item.photoFullSlots) ? item.photoFullSlots : (existing.photoFullSlots || []),
+                photoDescriptorSlots: Array.isArray(item.photoDescriptorSlots)
+                  ? item.photoDescriptorSlots
+                  : (existing.photoDescriptorSlots || []),
+                photoNeuralSlots: Array.isArray(item.photoNeuralSlots)
+                  ? item.photoNeuralSlots
+                  : (existing.photoNeuralSlots || []),
+                descriptors:
+                  Array.isArray(item.descriptors) && item.descriptors.length > 0
+                    ? item.descriptors
+                    : existing.descriptors,
+                neuralDescriptors: Array.isArray(item.neuralDescriptors)
+                  ? item.neuralDescriptors
+                  : (existing.neuralDescriptors || []),
+                descriptorVersion: item.descriptorVersion || existing.descriptorVersion || 5,
+                updatedAt: item.updatedAt || now
+              },
+              DATA_DIR
+            );
             upsertedCount++;
           }
         } else {
-          store.products.unshift({
-            id: item.id || ('prd-' + now.toString(36) + '-' + crypto.randomBytes(2).toString('hex')),
-            sku: item.sku || ('SKU-' + String(store.products.length + 101).padStart(4, '0')),
-            barcode: item.barcode || '',
-            name: String(item.name).trim(),
-            category: item.category || '一般商品',
-            price: Number(item.price) || 0,
-            cost: Number(item.cost) || 0,
-            stock: hasStock ? Number(item.stock) : 10,
-            expiryDate: item.expiryDate ? String(item.expiryDate).trim() : '',
-            minStock: hasMinStock ? Number(item.minStock) : 5,
-            unit: item.unit || '件',
-            location: item.location || 'A-01',
-            spec: item.spec || '',
-            thumbnail: item.thumbnail || '',
-            photoSlots: Array.isArray(item.photoSlots) ? item.photoSlots : [],
-            photoFullSlots: Array.isArray(item.photoFullSlots) ? item.photoFullSlots : [],
-            photoDescriptorSlots: Array.isArray(item.photoDescriptorSlots) ? item.photoDescriptorSlots : [],
-            photoNeuralSlots: Array.isArray(item.photoNeuralSlots) ? item.photoNeuralSlots : [],
-            descriptors: Array.isArray(item.descriptors) ? item.descriptors : [],
-            neuralDescriptors: Array.isArray(item.neuralDescriptors) ? item.neuralDescriptors : [],
-            descriptorVersion: item.descriptorVersion || 5,
-            isCameraRegistered: Boolean(item.isCameraRegistered),
-            virtualPresetId: item.virtualPresetId || null,
-            createdAt: item.createdAt || now,
-            updatedAt: item.updatedAt || now
-          });
+          store.products.unshift(
+            externalizeProductMedia(
+              {
+                id: item.id || ('prd-' + now.toString(36) + '-' + crypto.randomBytes(2).toString('hex')),
+                sku: item.sku || ('SKU-' + String(store.products.length + 101).padStart(4, '0')),
+                barcode: item.barcode || '',
+                name: String(item.name).trim(),
+                category: item.category || '一般商品',
+                price: Number(item.price) || 0,
+                cost: Number(item.cost) || 0,
+                stock: hasStock ? Number(item.stock) : 10,
+                expiryDate: item.expiryDate ? String(item.expiryDate).trim() : '',
+                minStock: hasMinStock ? Number(item.minStock) : 5,
+                unit: item.unit || '件',
+                location: item.location || 'A-01',
+                spec: item.spec || '',
+                thumbnail: item.thumbnail || '',
+                photoSlots: Array.isArray(item.photoSlots) ? item.photoSlots : [],
+                photoFullSlots: Array.isArray(item.photoFullSlots) ? item.photoFullSlots : [],
+                photoDescriptorSlots: Array.isArray(item.photoDescriptorSlots) ? item.photoDescriptorSlots : [],
+                photoNeuralSlots: Array.isArray(item.photoNeuralSlots) ? item.photoNeuralSlots : [],
+                descriptors: Array.isArray(item.descriptors) ? item.descriptors : [],
+                neuralDescriptors: Array.isArray(item.neuralDescriptors) ? item.neuralDescriptors : [],
+                descriptorVersion: item.descriptorVersion || 5,
+                isCameraRegistered: Boolean(item.isCameraRegistered),
+                virtualPresetId: item.virtualPresetId || null,
+                createdAt: item.createdAt || now,
+                updatedAt: item.updatedAt || now
+              },
+              DATA_DIR
+            )
+          );
           upsertedCount++;
         }
       }
+      catalogIndex.rebuild(store.products);
       scheduleSave();
       broadcastEvent('products_synced', { products: store.products });
       return sendJSON(res, 200, { ok: true, upsertedCount, products: store.products });
@@ -668,6 +806,7 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 404, { ok: false, error: '找不到該產品' });
     }
     const [removed] = store.products.splice(idx, 1);
+    catalogIndex.onProductDelete(removed.id, store.products);
     scheduleSave();
     broadcastEvent('product_deleted', { id: removed.id });
     return sendJSON(res, 200, { ok: true, id: removed.id });
@@ -692,7 +831,7 @@ const server = http.createServer(async (req, res) => {
       const validated = [];
       const qtyByProductId = new Map();
       for (const item of items) {
-        const product = store.products.find((p) => p.id === item.productId);
+        const product = catalogIndex.findById(item.productId) || store.products.find((p) => p.id === item.productId);
         if (!product) {
           return sendJSON(res, 400, { ok: false, error: `產品不存在: ${item.name || item.productId}` });
         }
@@ -732,6 +871,10 @@ const server = http.createServer(async (req, res) => {
           unit: product.unit || '件',
           lineTotal
         });
+      }
+
+      for (const up of updatedProducts) {
+        catalogIndex.onProductUpsert(up, store.products);
       }
 
       const discount = Math.max(0, Number(body.discount) || 0);
@@ -792,36 +935,31 @@ const server = http.createServer(async (req, res) => {
       }
       allOrders.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-      const csvEscape = (v) => {
-        let s = String(v ?? '');
-        if (/^[=+\-@\t\r]/.test(s)) {
-          s = "'" + s;
-        }
-        return `"${s.replace(/"/g, '""')}"`;
-      };
       const rows = ['\uFEFF訂單編號,交易時間,付款方式,總件數,小計(NT$),折扣(NT$),實收總額(NT$),購買明細'];
       for (const o of allOrders) {
         const dt = new Date(o.createdAt || Date.now()).toISOString();
         const detail = (o.items || []).map((i) => `${i.name}x${i.quantity}`).join('; ');
         rows.push([
-          csvEscape(o.id),
-          csvEscape(dt),
-          csvEscape(o.paymentMethod || 'cash'),
+          csvUtils.csvEscape(o.id),
+          csvUtils.csvEscape(dt),
+          csvUtils.csvEscape(o.paymentMethod || 'cash'),
           o.totalQty || 0,
           o.subtotal || 0,
           o.discount || 0,
           o.total || 0,
-          csvEscape(detail)
+          csvUtils.csvEscape(detail)
         ].join(','));
       }
       const csvBuf = Buffer.from(rows.join('\r\n'), 'utf8');
-      res.writeHead(200, {
+      const headers = {
         ...SECURITY_HEADERS,
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="visionpos-orders-${getLocalDayKey()}.csv"`,
         'Content-Length': csvBuf.length,
         'Cache-Control': 'no-store'
-      });
+      };
+      recordRequestTiming(req, headers);
+      res.writeHead(200, headers);
       res.end(csvBuf);
       return;
     } catch (err) {
@@ -850,24 +988,18 @@ const server = http.createServer(async (req, res) => {
     if (!checkAdminAuth(req)) {
       return sendJSON(res, 403, { ok: false, error: '需要管理員權限 PIN 碼' });
     }
-    const backupPayload = {
-      ok: true,
-      schemaVersion: 2,
-      version: APP_VERSION,
-      exportedAt: Date.now(),
-      updatedAt: store.updatedAt,
-      products: store.products,
-      orders: store.orders
-    };
+    const backupPayload = buildBackupSnapshot();
     const buf = Buffer.from(JSON.stringify(backupPayload), 'utf8');
-    res.writeHead(200, {
+    const headers = {
       ...SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
       'Content-Disposition': `attachment; filename="jiku-backup-${getLocalDayKey()}.json"`,
       'Content-Length': buf.length,
       'Cache-Control': 'no-store',
       'Access-Control-Allow-Origin': getCorsOrigin()
-    });
+    };
+    recordRequestTiming(req, headers);
+    res.writeHead(200, headers);
     res.end(buf);
     return;
   }
@@ -884,7 +1016,8 @@ const server = http.createServer(async (req, res) => {
       }
       store.products = body.products
         .filter((p) => p && typeof p === 'object' && p.name)
-        .map(stripRuntimeCacheFields);
+        .map(stripRuntimeCacheFields)
+        .map((p) => externalizeProductMedia(p, DATA_DIR));
       if (Array.isArray(body.orders)) {
         store.orders = body.orders
           .filter((o) => o && typeof o === 'object')
@@ -892,6 +1025,7 @@ const server = http.createServer(async (req, res) => {
       }
       store.version = 2;
       store.updatedAt = Date.now();
+      catalogIndex.rebuild(store.products);
       flushDiskWriteSync();
       broadcastEvent('products_synced', {
         products: store.products,
@@ -915,15 +1049,586 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await parseBody(req);
       store.products = Array.isArray(body.products)
-        ? body.products.filter((p) => p && typeof p === 'object' && p.name).map(stripRuntimeCacheFields)
+        ? body.products
+            .filter((p) => p && typeof p === 'object' && p.name)
+            .map(stripRuntimeCacheFields)
+            .map((p) => externalizeProductMedia(p, DATA_DIR))
         : [];
       store.orders = [];
+      catalogIndex.rebuild(store.products);
       scheduleSave();
       broadcastEvent('products_synced', { products: store.products, orders: [] });
       return sendJSON(res, 200, { ok: true, products: store.products });
     } catch (err) {
       return sendError(res, err, 400);
     }
+  }
+
+  // 8a. Binary Media Streaming (/api/media/:filename) with Content-Addressed Immutable Cache
+  if (pathname.startsWith('/api/media/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    let rawMediaName = '';
+    try {
+      rawMediaName = decodeURIComponent(pathname.slice('/api/media/'.length));
+    } catch (_) {
+      return sendJSON(res, 400, { ok: false, error: 'Invalid media path' });
+    }
+    if (rawMediaName.includes('..') || rawMediaName.includes('/') || rawMediaName.includes('\\')) {
+      return sendJSON(res, 403, { ok: false, error: 'Forbidden media path' });
+    }
+    const resolved = resolveMediaFile(rawMediaName, DATA_DIR);
+    if (!resolved) {
+      return sendJSON(res, 404, { ok: false, error: '找不到媒體檔案' });
+    }
+    fs.stat(resolved.filePath, (statErr, stats) => {
+      if (statErr || !stats.isFile()) {
+        return sendJSON(res, 404, { ok: false, error: '找不到媒體檔案' });
+      }
+      const etag = `"${resolved.filename}"`;
+      const headers = {
+        ...SECURITY_HEADERS,
+        'Content-Type': resolved.mimeType,
+        'Content-Length': stats.size,
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        ETag: etag,
+        'Access-Control-Allow-Origin': getCorsOrigin()
+      };
+      if (req.headers['if-none-match'] === etag) {
+        recordRequestTiming(req, headers, 'hit');
+        res.writeHead(304, headers);
+        res.end();
+        return;
+      }
+      recordRequestTiming(req, headers);
+      res.writeHead(200, headers);
+      if (req.method === 'HEAD') {
+        res.end();
+      } else {
+        fs.createReadStream(resolved.filePath).pipe(res);
+      }
+    });
+    return;
+  }
+
+  // 8a-admin. Web Admin Auth & High-Speed Indexed Data Management API (/api/admin/*)
+  if (pathname === '/api/admin/auth/status' && req.method === 'GET') {
+    return sendJSON(res, 200, adminAuth.getStatus(req));
+  }
+
+  if (pathname === '/api/admin/auth/login' && req.method === 'POST') {
+    try {
+      const limit = adminAuth.checkRateLimit(req);
+      if (limit.locked) {
+        return sendJSON(
+          res,
+          429,
+          { ok: false, error: `錯誤次數過多，請於 ${limit.retryAfterSec} 秒後再試`, retryAfterSec: limit.retryAfterSec },
+          { 'Retry-After': String(limit.retryAfterSec) }
+        );
+      }
+      const body = await parseBody(req);
+      if (!adminAuth.isPinRequired()) {
+        const sess = adminAuth.createSession(req, res);
+        return sendJSON(res, 200, {
+          ok: true,
+          pinRequired: false,
+          authenticated: true,
+          authMethod: 'open',
+          sessionExpiresAt: sess.expiresAt
+        });
+      }
+      const pin = typeof body.pin === 'string' ? body.pin : '';
+      if (!adminAuth.verifyPin(pin)) {
+        adminAuth.recordFailure(req);
+        return sendJSON(res, 403, { ok: false, error: '管理員 PIN 碼錯誤' });
+      }
+      adminAuth.clearFailures(req);
+      const sess = adminAuth.createSession(req, res);
+      return sendJSON(res, 200, {
+        ok: true,
+        pinRequired: true,
+        authenticated: true,
+        authMethod: 'cookie',
+        sessionExpiresAt: sess.expiresAt
+      });
+    } catch (err) {
+      return sendError(res, err, 400);
+    }
+  }
+
+  if (pathname === '/api/admin/auth/logout' && req.method === 'POST') {
+    adminAuth.destroySession(req, res);
+    return sendJSON(res, 200, { ok: true, authenticated: false });
+  }
+
+  if (pathname.startsWith('/api/admin/')) {
+    if (!adminAuth.isAuthenticated(req).ok) {
+      return sendJSON(res, 401, {
+        ok: false,
+        error: '需要管理員登入驗證',
+        code: 'ADMIN_AUTH_REQUIRED'
+      });
+    }
+
+    if (pathname === '/api/admin/summary' && req.method === 'GET') {
+      const warnDays = Math.max(0, Number(urlObj.searchParams.get('warnDays') || 30));
+      catalogIndex._ensureFresh(store.products);
+      const cacheKey = `summary:${warnDays}:${getLocalDayKey()}`;
+      const { entry, hit } = catalogIndex.getCachedJsonResponse(cacheKey, () => ({
+        ok: true,
+        ...catalogIndex.getSummary(store.products, warnDays)
+      }));
+      return sendCachedJsonEntry(req, res, entry, hit);
+    }
+
+    if (pathname === '/api/admin/products' && req.method === 'GET') {
+      const q = urlObj.searchParams.get('q') || '';
+      const category = urlObj.searchParams.get('category') || 'all';
+      const filter = urlObj.searchParams.get('filter') || 'all';
+      const sort = urlObj.searchParams.get('sort') || 'updated_desc';
+      const page = Math.max(1, Number(urlObj.searchParams.get('page') || 1));
+      const limit = Math.max(1, Math.min(200, Number(urlObj.searchParams.get('limit') || 50)));
+      const warnDays = Math.max(0, Number(urlObj.searchParams.get('warnDays') || 30));
+      const thumbParam = urlObj.searchParams.get('includeThumb');
+      const includeThumb = thumbParam !== '0' && thumbParam !== 'false';
+
+      catalogIndex._ensureFresh(store.products);
+      const cacheKey = `products:${q}|${category}|${filter}|${sort}|${page}|${limit}|${warnDays}|${includeThumb ? 1 : 0}|${getLocalDayKey()}`;
+      const { entry, hit } = catalogIndex.getCachedJsonResponse(cacheKey, () => ({
+        ok: true,
+        ...catalogIndex.query(store.products, {
+          q,
+          category,
+          filter,
+          sort,
+          page,
+          limit,
+          warnDays,
+          includeThumb
+        })
+      }));
+      return sendCachedJsonEntry(req, res, entry, hit);
+    }
+
+    if (pathname === '/api/admin/products/export.csv' && req.method === 'GET') {
+      const csvBuf = csvUtils.exportProductsCsv(store.products);
+      const headers = {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="jiku-products-${getLocalDayKey()}.csv"`,
+        'Content-Length': csvBuf.length,
+        'Cache-Control': 'no-store'
+      };
+      recordRequestTiming(req, headers);
+      res.writeHead(200, headers);
+      res.end(csvBuf);
+      return;
+    }
+
+    if (pathname === '/api/admin/products/import.csv' && req.method === 'POST') {
+      try {
+        const rawText = await parseRawBody(req);
+        let csvText = rawText;
+        const ctype = String((req.headers && req.headers['content-type']) || '').toLowerCase();
+        if (ctype.includes('application/json') || rawText.trim().startsWith('{')) {
+          let parsedJson;
+          try {
+            parsedJson = JSON.parse(rawText || '{}');
+          } catch (e) {
+            e.statusCode = 400;
+            throw e;
+          }
+          csvText = typeof parsedJson.csv === 'string' ? parsedJson.csv : '';
+        }
+
+        const { items, errors } = csvUtils.parseProductsCsv(csvText);
+        if (items.length === 0 && errors.length > 0 && errors[0].row === 1) {
+          return sendJSON(res, 400, { ok: false, error: errors[0].error, errors });
+        }
+
+        const now = Date.now();
+        let created = 0;
+        let updated = 0;
+        for (const item of items) {
+          const matched =
+            (item.id && (catalogIndex.findById(item.id) || store.products.find((p) => p.id === item.id))) ||
+            (item.sku && catalogIndex.findBySku(item.sku)) ||
+            (item.barcode && catalogIndex.findByBarcode(item.barcode)) ||
+            null;
+
+          if (matched) {
+            if (item.name) matched.name = item.name;
+            if (item.sku !== undefined) matched.sku = item.sku;
+            if (item.barcode !== undefined) matched.barcode = item.barcode;
+            if (item.category !== undefined) matched.category = item.category || '一般商品';
+            if (item.price !== undefined) matched.price = item.price;
+            if (item.cost !== undefined) matched.cost = item.cost;
+            if (item.stock !== undefined) matched.stock = item.stock;
+            if (item.minStock !== undefined) matched.minStock = item.minStock;
+            if (item.unit !== undefined) matched.unit = item.unit || '件';
+            if (item.location !== undefined) matched.location = item.location;
+            if (item.expiryDate !== undefined) matched.expiryDate = item.expiryDate;
+            if (item.spec !== undefined) matched.spec = item.spec;
+            matched.updatedAt = now;
+            updated++;
+          } else {
+            const newProd = {
+              id: item.id || ('prd-' + now.toString(36) + '-' + crypto.randomBytes(2).toString('hex')),
+              sku: item.sku || ('SKU-' + String(store.products.length + 101).padStart(4, '0')),
+              barcode: item.barcode || '',
+              name: item.name,
+              category: item.category || '一般商品',
+              price: item.price !== undefined ? item.price : 0,
+              cost: item.cost !== undefined ? item.cost : 0,
+              stock: item.stock !== undefined ? item.stock : 0,
+              minStock: item.minStock !== undefined ? item.minStock : 5,
+              unit: item.unit || '件',
+              location: item.location || 'A-01',
+              expiryDate: item.expiryDate || '',
+              spec: item.spec || '',
+              description: '',
+              thumbnail: '',
+              photoSlots: [],
+              photoFullSlots: [],
+              photoDescriptorSlots: [],
+              photoNeuralSlots: [],
+              descriptors: [],
+              neuralDescriptors: [],
+              descriptorVersion: 5,
+              isCameraRegistered: false,
+              colorAccent: '#10b981',
+              virtualPresetId: null,
+              createdAt: now,
+              updatedAt: now
+            };
+            store.products.unshift(newProd);
+            created++;
+          }
+        }
+
+        catalogIndex.rebuild(store.products);
+        scheduleSave();
+        broadcastEvent('products_synced', { products: store.products });
+        return sendJSON(res, 200, {
+          ok: true,
+          created,
+          updated,
+          skipped: errors.length,
+          errors
+        });
+      } catch (err) {
+        return sendError(res, err, 400);
+      }
+    }
+
+    if (pathname === '/api/admin/products/batch' && req.method === 'PATCH') {
+      try {
+        const body = await parseBody(req);
+        const ids = Array.isArray(body.ids) ? body.ids.map(String) : [];
+        const action = String(body.action || '');
+        if (ids.length === 0) {
+          return sendJSON(res, 400, { ok: false, error: '請至少選擇一筆商品' });
+        }
+        const allowedActions = new Set(['adjust_stock', 'set_stock', 'set_category', 'set_min_stock', 'delete']);
+        if (!allowedActions.has(action)) {
+          return sendJSON(res, 400, { ok: false, error: '不支援的批次操作類型' });
+        }
+        if (action === 'adjust_stock' || action === 'set_stock' || action === 'set_min_stock') {
+          if (!hasFiniteNumber(body.value)) {
+            return sendJSON(res, 400, { ok: false, error: '批次數值必須為有效數字' });
+          }
+        }
+
+        const idSet = new Set(ids);
+        const now = Date.now();
+        let affectedCount = 0;
+
+        if (action === 'delete') {
+          const beforeLen = store.products.length;
+          store.products = store.products.filter((p) => !idSet.has(String(p.id)));
+          affectedCount = beforeLen - store.products.length;
+        } else {
+          const numVal = Number(body.value);
+          for (const p of store.products) {
+            if (!idSet.has(String(p.id))) continue;
+            if (action === 'adjust_stock') {
+              p.stock = Math.max(0, (Number(p.stock) || 0) + numVal);
+            } else if (action === 'set_stock') {
+              p.stock = Math.max(0, numVal);
+            } else if (action === 'set_min_stock') {
+              p.minStock = Math.max(0, numVal);
+            } else if (action === 'set_category') {
+              p.category = String(body.value || '').trim() || '一般商品';
+            }
+            p.updatedAt = now;
+            affectedCount++;
+          }
+        }
+
+        catalogIndex.rebuild(store.products);
+        scheduleSave();
+        broadcastEvent('products_synced', { products: store.products });
+        return sendJSON(res, 200, { ok: true, action, affectedCount });
+      } catch (err) {
+        return sendError(res, err, 400);
+      }
+    }
+
+    if (pathname.startsWith('/api/admin/products/')) {
+      const subPath = pathname.slice('/api/admin/products/'.length);
+      const photoPostMatch = /^([^/]+)\/photos$/.exec(subPath);
+      const photoDelMatch = /^([^/]+)\/photos\/(\d+)$/.exec(subPath);
+      const detailMatch = /^([^/]+)$/.exec(subPath);
+
+      if (photoPostMatch && req.method === 'POST') {
+        try {
+          const id = decodeURIComponent(photoPostMatch[1]);
+          const product = catalogIndex.findById(id) || store.products.find((p) => p.id === id);
+          if (!product) {
+            return sendJSON(res, 404, { ok: false, error: '找不到該產品' });
+          }
+          const body = await parseBody(req);
+          const slot = Number(body.slotIndex);
+          if (!Number.isInteger(slot) || slot < 0 || slot > 9) {
+            return sendJSON(res, 400, { ok: false, error: '相片槽位必須為 0 到 9 之間的整數' });
+          }
+          if (!body.fullDataUrl && !body.thumbDataUrl) {
+            return sendJSON(res, 400, { ok: false, error: '請提供相片資料' });
+          }
+
+          if (!Array.isArray(product.photoFullSlots)) product.photoFullSlots = new Array(10).fill(null);
+          while (product.photoFullSlots.length <= slot) product.photoFullSlots.push(null);
+          if (!Array.isArray(product.photoSlots)) product.photoSlots = new Array(10).fill(null);
+          while (product.photoSlots.length <= slot) product.photoSlots.push(null);
+
+          const storedFull = body.fullDataUrl ? externalizeDataUri(String(body.fullDataUrl), DATA_DIR) : null;
+          const storedThumb = body.thumbDataUrl ? String(body.thumbDataUrl) : storedFull;
+
+          product.photoFullSlots[slot] = storedFull;
+          product.photoSlots[slot] = storedThumb;
+          if (slot === 0 || !product.thumbnail || String(product.thumbnail).startsWith('data:image/svg+xml')) {
+            product.thumbnail = storedThumb || storedFull || product.thumbnail;
+          }
+          product.isCameraRegistered = true;
+          product.updatedAt = Date.now();
+
+          catalogIndex.onProductUpsert(product, store.products);
+          scheduleSave();
+          broadcastEvent('product_upserted', { product });
+
+          const row = catalogIndex.toAdminRow(product);
+          return sendJSON(res, 200, {
+            ok: true,
+            slotIndex: slot,
+            product: {
+              ...row,
+              photoSlots: product.photoSlots,
+              photoFullSlots: product.photoFullSlots
+            }
+          });
+        } catch (err) {
+          return sendError(res, err, 400);
+        }
+      }
+
+      if (photoDelMatch && req.method === 'DELETE') {
+        const id = decodeURIComponent(photoDelMatch[1]);
+        const slot = Number(photoDelMatch[2]);
+        if (!Number.isInteger(slot) || slot < 0 || slot > 9) {
+          return sendJSON(res, 400, { ok: false, error: '相片槽位必須為 0 到 9 之間的整數' });
+        }
+        const product = catalogIndex.findById(id) || store.products.find((p) => p.id === id);
+        if (!product) {
+          return sendJSON(res, 404, { ok: false, error: '找不到該產品' });
+        }
+
+        if (Array.isArray(product.photoFullSlots) && slot < product.photoFullSlots.length) {
+          product.photoFullSlots[slot] = null;
+        }
+        if (Array.isArray(product.photoSlots) && slot < product.photoSlots.length) {
+          product.photoSlots[slot] = null;
+        }
+        if (Array.isArray(product.photoDescriptorSlots) && slot < product.photoDescriptorSlots.length) {
+          product.photoDescriptorSlots[slot] = null;
+        }
+        if (Array.isArray(product.photoNeuralSlots) && slot < product.photoNeuralSlots.length) {
+          product.photoNeuralSlots[slot] = null;
+        }
+
+        if (slot === 0) {
+          let promoted = '';
+          const len = Math.max(
+            Array.isArray(product.photoSlots) ? product.photoSlots.length : 0,
+            Array.isArray(product.photoFullSlots) ? product.photoFullSlots.length : 0
+          );
+          for (let i = 0; i < len; i++) {
+            const candidate =
+              (product.photoSlots && product.photoSlots[i]) ||
+              (product.photoFullSlots && product.photoFullSlots[i]);
+            if (candidate) {
+              promoted = candidate;
+              break;
+            }
+          }
+          product.thumbnail = promoted;
+        }
+
+        product.updatedAt = Date.now();
+        catalogIndex.onProductUpsert(product, store.products);
+        scheduleSave();
+        broadcastEvent('product_upserted', { product });
+
+        const row = catalogIndex.toAdminRow(product);
+        return sendJSON(res, 200, {
+          ok: true,
+          slotIndex: slot,
+          product: {
+            ...row,
+            photoSlots: Array.isArray(product.photoSlots) ? product.photoSlots : [],
+            photoFullSlots: Array.isArray(product.photoFullSlots) ? product.photoFullSlots : []
+          }
+        });
+      }
+
+      if (detailMatch && req.method === 'GET') {
+        const id = decodeURIComponent(detailMatch[1]);
+        catalogIndex._ensureFresh(store.products);
+        const product = catalogIndex.findById(id) || store.products.find((p) => p.id === id);
+        if (!product) {
+          return sendJSON(res, 404, { ok: false, error: '找不到該產品' });
+        }
+        const includeDescriptors = urlObj.searchParams.get('includeDescriptors') === '1';
+        const row = catalogIndex.toAdminRow(product);
+        const detail = {
+          ...row,
+          photoSlots: Array.isArray(product.photoSlots) ? product.photoSlots : [],
+          photoFullSlots: Array.isArray(product.photoFullSlots) ? product.photoFullSlots : []
+        };
+        if (includeDescriptors) {
+          detail.descriptors = Array.isArray(product.descriptors) ? product.descriptors : [];
+          detail.neuralDescriptors = Array.isArray(product.neuralDescriptors) ? product.neuralDescriptors : [];
+          detail.photoDescriptorSlots = Array.isArray(product.photoDescriptorSlots) ? product.photoDescriptorSlots : [];
+          detail.photoNeuralSlots = Array.isArray(product.photoNeuralSlots) ? product.photoNeuralSlots : [];
+        }
+        return sendJSON(res, 200, { ok: true, product: detail });
+      }
+    }
+
+    if (pathname === '/api/admin/telemetry' && req.method === 'GET') {
+      const mem = process.memoryUsage();
+      let storeFileBytes = 0;
+      try {
+        if (fs.existsSync(DB_FILE)) storeFileBytes = fs.statSync(DB_FILE).size;
+      } catch (_) {}
+      const mediaStats = getMediaStats(DATA_DIR);
+      const lat = latencyTracker.snapshot();
+
+      return sendJSON(res, 200, {
+        ok: true,
+        version: APP_VERSION,
+        uptimeSec: Math.floor(process.uptime()),
+        nodeVersion: process.version,
+        platform: process.platform,
+        arch: process.arch,
+        memory: {
+          rssMB: +(mem.rss / 1048576).toFixed(2),
+          heapUsedMB: +(mem.heapUsed / 1048576).toFixed(2),
+          heapTotalMB: +(mem.heapTotal / 1048576).toFixed(2),
+          externalMB: +(mem.external / 1048576).toFixed(2)
+        },
+        eventLoopLagMs: lat.eventLoopLagMs,
+        latency: {
+          avgMs: lat.avgMs,
+          p50Ms: lat.p50Ms,
+          p95Ms: lat.p95Ms,
+          maxMs: lat.maxMs,
+          totalRequests: lat.totalRequests
+        },
+        cache: {
+          hits: lat.cacheHits,
+          misses: lat.cacheMisses,
+          hitRate: lat.cacheHitRate,
+          responseCacheEntries: catalogIndex.responseCache.size,
+          staticAssetCacheEntries: staticAssetCache.size,
+          indexRevision: catalogIndex.revision
+        },
+        storage: {
+          dataDir: DATA_DIR,
+          storeFileBytes,
+          mediaFileCount: mediaStats.fileCount,
+          mediaTotalBytes: mediaStats.totalBytes,
+          productCount: store.products.length,
+          orderCount: store.orders.length
+        },
+        connectedClients: sseClients.size,
+        deviceNodes: Object.values(store.deviceNodes),
+        gdrive: gdriveSync.getStatus(store.updatedAt)
+      });
+    }
+
+    if (pathname === '/api/admin/media/gc' && req.method === 'POST') {
+      const result = collectOrphanMedia(store.products, DATA_DIR);
+      return sendJSON(res, 200, { ok: true, ...result });
+    }
+
+    if (pathname === '/api/admin/gdrive/status' && req.method === 'GET') {
+      return sendJSON(res, 200, { ok: true, gdrive: gdriveSync.getStatus(store.updatedAt) });
+    }
+
+    if (pathname === '/api/admin/gdrive/config' && req.method === 'POST') {
+      try {
+        const body = await parseBody(req);
+        const status = gdriveSync.saveConfig(body || {});
+        return sendJSON(res, 200, { ok: true, gdrive: status });
+      } catch (err) {
+        return sendError(res, err, 400);
+      }
+    }
+
+    if (pathname === '/api/admin/gdrive/push' && req.method === 'POST') {
+      try {
+        const result = await gdriveSync.pushBackup(buildBackupSnapshot);
+        return sendJSON(res, 200, { ok: true, ...result });
+      } catch (err) {
+        return sendError(res, err, 400);
+      }
+    }
+
+    if (pathname === '/api/admin/gdrive/pull' && req.method === 'POST') {
+      try {
+        const result = await gdriveSync.pullBackup();
+        store.products = result.snapshot.products
+          .filter((p) => p && typeof p === 'object' && p.name)
+          .map(stripRuntimeCacheFields)
+          .map((p) => externalizeProductMedia(p, DATA_DIR));
+        if (Array.isArray(result.snapshot.orders)) {
+          store.orders = result.snapshot.orders
+            .filter((o) => o && typeof o === 'object')
+            .slice(0, 200);
+        }
+        store.version = 2;
+        store.updatedAt = Date.now();
+        catalogIndex.rebuild(store.products);
+        flushDiskWriteSync();
+        gdriveSync.lastSyncedUpdatedAt = store.updatedAt;
+        broadcastEvent('products_synced', {
+          products: store.products,
+          orders: store.orders.slice(0, 50)
+        });
+        return sendJSON(res, 200, {
+          ok: true,
+          restoredProducts: store.products.length,
+          restoredOrders: store.orders.length,
+          bytes: result.bytes,
+          durationMs: result.durationMs,
+          fileId: result.fileId,
+          gdrive: gdriveSync.getStatus(store.updatedAt)
+        });
+      } catch (err) {
+        return sendError(res, err, 400);
+      }
+    }
+
+    return sendJSON(res, 404, { ok: false, error: '找不到指定的後台 API 端點' });
   }
 
   // 8b. Direct Download Route for Universal Signed Android APK (即庫系統.apk) & Standalone HTML (即庫系統.html)
@@ -986,7 +1691,13 @@ const server = http.createServer(async (req, res) => {
 
   // 9. Static File Serving with In-Memory Brotli/Gzip Pre-Compression & ETag 304 Revalidation
   const publicRoot = path.resolve(PUBLIC_DIR);
-  const relPath = path.posix.normalize(decodedPathname === '/' ? '/index.html' : decodedPathname).replace(/^\/+/, '');
+  let targetStaticPath = decodedPathname;
+  if (targetStaticPath === '/') {
+    targetStaticPath = '/index.html';
+  } else if (targetStaticPath === '/admin' || targetStaticPath === '/admin/') {
+    targetStaticPath = '/admin.html';
+  }
+  const relPath = path.posix.normalize(targetStaticPath).replace(/^\/+/, '');
   const filePath = path.resolve(publicRoot, relPath || 'index.html');
 
   if (filePath !== publicRoot && !filePath.startsWith(publicRoot + path.sep)) {
@@ -1072,6 +1783,20 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
+server.on('close', () => {
+  gdriveSync.stop();
+  clearInterval(sseHeartbeatTimer);
+  if (latencyTracker && latencyTracker._lagTimer) {
+    clearInterval(latencyTracker._lagTimer);
+  }
+  for (const clientRes of sseClients) {
+    try {
+      clientRes.end();
+    } catch (_) {}
+  }
+  sseClients.clear();
+});
+
 if (require.main === module) {
   const shutdown = () => {
     flushDiskWriteSync();
@@ -1083,7 +1808,15 @@ if (require.main === module) {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`[VisionPOS] Ultra-Low-Latency Edge Server running on http://localhost:${PORT}`);
+    console.log(`[VisionPOS] Web Admin Console available at http://localhost:${PORT}/admin`);
   });
 }
 
-module.exports = { server, store, flushDiskWriteSync };
+module.exports = {
+  server,
+  store,
+  flushDiskWriteSync,
+  catalogIndex,
+  adminAuth,
+  gdriveSync
+};
