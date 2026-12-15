@@ -1,11 +1,15 @@
 {
   "name": "vision-pos-edge",
-  "version": "1.0.0",
+  "version": "3.9.0",
   "description": "Ultra-low-latency camera visual recognition inventory, product info, and POS checkout system",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "check": "node --check server.js && node --check build-standalone.js && node --check public/js/vision-engine.js && node --check public/js/app.js && node --check public/sw.js && node --check scripts/gdrive-ci-sync.js",
+    "test": "node --test tests/*.test.js",
+    "build:html": "node build-standalone.js",
+    "verify": "npm run check && npm test && npm run build:html"
   },
   "engines": {
     "node": ">=18.0.0"

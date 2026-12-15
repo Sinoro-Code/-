@@ -33,6 +33,9 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: 執行核心回歸測試
+        run: npm run check && npm test
+
       - name: 封裝 即庫系統.html 並編譯簽章 即庫系統.apk
         run: bash ./build-apk.sh
 

@@ -59,12 +59,24 @@ const minCss = compactCss(rawCss);
 const minEngine = compactJsSafe(rawEngine, 'vision-engine.js');
 const minApp = compactJsSafe(rawApp, 'app.js');
 
+const cssRe = /<link rel="stylesheet" href="\/css\/styles\.css(?:\?[^"]*)?" \/>/;
+const engineRe = /<script src="\/js\/vision-engine\.js(?:\?[^"]*)?"><\/script>/;
+const appRe = /<script src="\/js\/app\.js(?:\?[^"]*)?"><\/script>/;
+
+if (!cssRe.test(html)) throw new Error('Standalone build failed: styles.css link tag not found in index.html');
+if (!engineRe.test(html)) throw new Error('Standalone build failed: vision-engine.js script tag not found in index.html');
+if (!appRe.test(html)) throw new Error('Standalone build failed: app.js script tag not found in index.html');
+
 html = html.replace(/<link rel="icon" href="\/icon\.svg(?:\?[^"]*)?" type="image\/svg\+xml" \/>/, '');
 html = html.replace(/<link rel="manifest" href="\/manifest\.json(?:\?[^"]*)?" \/>/, '');
-html = html.replace(/<link rel="stylesheet" href="\/css\/styles\.css(?:\?[^"]*)?" \/>/, () => '<style>\n' + minCss + '\n</style>');
-html = html.replace(/<script src="\/js\/vision-engine\.js(?:\?[^"]*)?"><\/script>/, () => '<script>\n' + minEngine + '\n</script>');
-html = html.replace(/<script src="\/js\/app\.js(?:\?[^"]*)?"><\/script>/, () => '<script>\n' + minApp + '\n</script>');
+html = html.replace(cssRe, () => '<style>\n' + minCss + '\n</style>');
+html = html.replace(engineRe, () => '<script>\n' + minEngine + '\n</script>');
+html = html.replace(appRe, () => '<script>\n' + minApp + '\n</script>');
 html = html.replace(/<!--[\s\S]*?-->/g, '').replace(/\n{2,}/g, '\n');
+
+if (/<(?:script|link)[^>]+(?:src|href)="\/(?:js|css)\//.test(html)) {
+  throw new Error('Standalone build failed: un-inlined /js/ or /css/ reference remains in output HTML');
+}
 
 if (fs.existsSync(legacyOutPath)) {
   fs.unlinkSync(legacyOutPath);

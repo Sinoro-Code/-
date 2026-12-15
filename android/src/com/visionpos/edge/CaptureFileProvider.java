@@ -11,6 +11,7 @@ import android.webkit.MimeTypeMap;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 
 /**
  * Lightweight zero-dependency ContentProvider serving temporary camera photos
@@ -33,16 +34,38 @@ public class CaptureFileProvider extends ContentProvider {
             throw new FileNotFoundException("Invalid context or URI");
         }
         java.util.List<String> segs = uri.getPathSegments();
-        if (segs == null || segs.size() < 2) {
+        if (segs == null || segs.size() != 2) {
             throw new FileNotFoundException("Invalid URI segments: " + uri);
         }
-        String subDir = segs.get(0).replaceAll("[^a-zA-Z0-9_-]", "");
-        String name = new File(segs.get(1)).getName();
+        String subDir = segs.get(0);
+        if (!"captures".equals(subDir) && !"exports".equals(subDir)) {
+            throw new FileNotFoundException("Disallowed directory: " + subDir);
+        }
+        String rawName = segs.get(1);
+        if (rawName == null || rawName.isEmpty() || rawName.indexOf('/') >= 0
+                || rawName.indexOf('\\') >= 0 || rawName.indexOf('\0') >= 0
+                || ".".equals(rawName) || "..".equals(rawName)) {
+            throw new FileNotFoundException("Invalid filename");
+        }
+        String name = new File(rawName).getName();
+        if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+            throw new FileNotFoundException("Invalid filename");
+        }
         File baseDir = new File(getContext().getCacheDir(), subDir);
         if (!baseDir.exists()) {
             baseDir.mkdirs();
         }
-        return new File(baseDir, name);
+        File target = new File(baseDir, name);
+        try {
+            String baseCanon = baseDir.getCanonicalPath();
+            String targetCanon = target.getCanonicalPath();
+            if (!targetCanon.startsWith(baseCanon + File.separator)) {
+                throw new FileNotFoundException("Path traversal blocked");
+            }
+        } catch (IOException e) {
+            throw new FileNotFoundException("Unable to resolve canonical path");
+        }
+        return target;
     }
 
     @Override

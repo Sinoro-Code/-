@@ -16,18 +16,65 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 
+const APP_VERSION = '3.9.0';
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.VISIONPOS_DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'store.json');
+const DB_BACKUP_FILE = DB_FILE + '.bak';
+const MAX_SSE_CLIENTS = Math.max(1, Number(process.env.VISIONPOS_MAX_SSE_CLIENTS) || 64);
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Referrer-Policy': 'no-referrer'
+};
+
+function getCorsOrigin() {
+  return process.env.VISIONPOS_CORS_ORIGIN || '*';
+}
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
 
+function stripRuntimeCacheFields(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  const clean = {};
+  for (const key of Object.keys(obj)) {
+    if (!key.startsWith('_')) {
+      clean[key] = obj[key];
+    }
+  }
+  return clean;
+}
+
+function hasFiniteNumber(val) {
+  return val !== undefined && val !== null && val !== '' && Number.isFinite(Number(val));
+}
+
+function tryParseStoreFile(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.products)) {
+      return null;
+    }
+    parsed.products = parsed.products
+      .filter((p) => p && typeof p === 'object')
+      .map(stripRuntimeCacheFields);
+    parsed.orders = Array.isArray(parsed.orders) ? parsed.orders : [];
+    parsed.deviceNodes = parsed.deviceNodes && typeof parsed.deviceNodes === 'object' ? parsed.deviceNodes : {};
+    return parsed;
+  } catch (_) {
+    return null;
+  }
+}
+
 // Default initial state (populated with seed products on first load from client if empty)
 let store = {
-  version: 1,
+  version: 2,
   updatedAt: Date.now(),
   products: [],
   orders: [],
@@ -35,18 +82,30 @@ let store = {
 };
 
 if (fs.existsSync(DB_FILE)) {
-  try {
-    const raw = fs.readFileSync(DB_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.products)) {
-      store = parsed;
+  const primaryStore = tryParseStoreFile(DB_FILE);
+  if (primaryStore) {
+    store = primaryStore;
+  } else {
+    try {
+      fs.copyFileSync(DB_FILE, DB_FILE + '.corrupt.' + Date.now());
+    } catch (_) {}
+    const backupStore = tryParseStoreFile(DB_BACKUP_FILE);
+    if (backupStore) {
+      store = backupStore;
+      console.error('[VisionPOS] Corrupted store.json detected; recovered from backup file.');
+    } else {
+      console.error('[VisionPOS] Failed to parse existing store.json, starting fresh.');
     }
-  } catch (err) {
-    console.error('[VisionPOS] Failed to parse existing store.json, starting fresh:', err.message);
+  }
+} else if (fs.existsSync(DB_BACKUP_FILE)) {
+  const backupStore = tryParseStoreFile(DB_BACKUP_FILE);
+  if (backupStore) {
+    store = backupStore;
+    console.error('[VisionPOS] Restored store from backup file.');
   }
 }
 
-// Serialized debounced async disk write to avoid overlapping tmp renames or blocking the event loop
+// Serialized debounced async disk write with rolling .bak backup to avoid data loss on crashes
 let saveTimer = null;
 let isWritingDisk = false;
 let writeQueued = false;
@@ -61,16 +120,40 @@ function flushDiskWrite() {
   const payloadStr = JSON.stringify(store);
   const tmpFile = DB_FILE + '.tmp';
   fs.writeFile(tmpFile, payloadStr, 'utf8', (err) => {
-    if (!err) {
-      fs.rename(tmpFile, DB_FILE, () => {
+    if (err) {
+      console.error('[VisionPOS] Failed to write store.json.tmp:', err.message);
+      isWritingDisk = false;
+      if (writeQueued) flushDiskWrite();
+      return;
+    }
+    fs.copyFile(DB_FILE, DB_BACKUP_FILE, () => {
+      fs.rename(tmpFile, DB_FILE, (renameErr) => {
+        if (renameErr) {
+          console.error('[VisionPOS] Failed to rename store.json.tmp:', renameErr.message);
+        }
         isWritingDisk = false;
         if (writeQueued) flushDiskWrite();
       });
-    } else {
-      isWritingDisk = false;
-      if (writeQueued) flushDiskWrite();
-    }
+    });
   });
+}
+
+function flushDiskWriteSync() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  try {
+    const payloadStr = JSON.stringify(store);
+    const tmpFile = DB_FILE + '.tmp';
+    fs.writeFileSync(tmpFile, payloadStr, 'utf8');
+    try {
+      fs.copyFileSync(DB_FILE, DB_BACKUP_FILE);
+    } catch (_) {}
+    fs.renameSync(tmpFile, DB_FILE);
+  } catch (err) {
+    console.error('[VisionPOS] Failed synchronous store flush:', err.message);
+  }
 }
 
 function scheduleSave() {
@@ -101,8 +184,10 @@ function appendOrderJsonl(order) {
 function checkAdminAuth(req) {
   const requiredPin = process.env.VISIONPOS_ADMIN_PIN;
   if (!requiredPin) return true;
-  const provided = String(req.headers['x-admin-pin'] || '');
-  return provided === String(requiredPin);
+  const provided = String((req.headers && req.headers['x-admin-pin']) || '');
+  const hashProvided = crypto.createHash('sha256').update(provided, 'utf8').digest();
+  const hashExpected = crypto.createHash('sha256').update(String(requiredPin), 'utf8').digest();
+  return crypto.timingSafeEqual(hashProvided, hashExpected);
 }
 
 // Active SSE Clients for instant cross-device synchronization
@@ -154,10 +239,11 @@ const staticAssetCache = new Map();
 function sendJSON(res, statusCode, data) {
   const rawBuf = Buffer.from(JSON.stringify(data), 'utf8');
   const headers = {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'Vary': 'Accept-Encoding',
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': getCorsOrigin(),
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Pin'
   };
@@ -189,28 +275,46 @@ function sendJSON(res, statusCode, data) {
   res.end(rawBuf);
 }
 
+function sendError(res, err, fallbackStatus = 400) {
+  const status = err && Number.isInteger(err.statusCode) ? err.statusCode : fallbackStatus;
+  return sendJSON(res, status, { ok: false, error: (err && err.message) || 'Request failed' });
+}
+
 function parseBody(req) {
   return new Promise((resolve, reject) => {
+    const maxBytes = Math.max(1024, Number(process.env.VISIONPOS_MAX_BODY_BYTES) || 8 * 1024 * 1024);
     const chunks = [];
     let size = 0;
+    let settled = false;
     req.on('data', (chunk) => {
+      if (settled) return;
       size += chunk.length;
-      if (size > 8 * 1024 * 1024) {
-        reject(new Error('Payload too large'));
-        req.destroy();
+      if (size > maxBytes) {
+        settled = true;
+        const err = new Error('Payload too large');
+        err.statusCode = 413;
+        reject(err);
+        req.resume();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       try {
         const str = Buffer.concat(chunks).toString('utf8');
         resolve(str ? JSON.parse(str) : {});
       } catch (e) {
+        e.statusCode = 400;
         reject(e);
       }
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -220,7 +324,8 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
+      ...SECURITY_HEADERS,
+      'Access-Control-Allow-Origin': getCorsOrigin(),
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Pin'
     });
@@ -230,6 +335,9 @@ const server = http.createServer(async (req, res) => {
 
   // 1. Server-Sent Events (SSE) Real-Time Stream
   if (pathname === '/api/events' && req.method === 'GET') {
+    if (sseClients.size >= MAX_SSE_CLIENTS) {
+      return sendJSON(res, 503, { ok: false, error: '連線裝置數已達上限' });
+    }
     if (req.socket && typeof req.socket.setNoDelay === 'function') {
       req.socket.setNoDelay(true);
     }
@@ -237,11 +345,12 @@ const server = http.createServer(async (req, res) => {
     const deviceType = urlObj.searchParams.get('deviceType') || 'Unknown Device';
 
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',
-      'Access-Control-Allow-Origin': '*'
+      'Access-Control-Allow-Origin': getCorsOrigin()
     });
 
     store.deviceNodes[deviceId] = {
@@ -270,14 +379,20 @@ const server = http.createServer(async (req, res) => {
       deviceNodes: Object.values(store.deviceNodes)
     });
 
-    req.on('close', () => {
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
       sseClients.delete(res);
       delete store.deviceNodes[deviceId];
       broadcastEvent('devices_updated', {
         connectedClients: sseClients.size,
         deviceNodes: Object.values(store.deviceNodes)
       });
-    });
+    };
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
     return;
   }
 
@@ -302,22 +417,27 @@ const server = http.createServer(async (req, res) => {
   if (pathname === '/api/seed' && req.method === 'POST') {
     try {
       const body = await parseBody(req);
+      if ((body.force || store.products.length > 0) && !checkAdminAuth(req)) {
+        return sendJSON(res, 403, { ok: false, error: '需要管理員權限 PIN 碼' });
+      }
       if ((store.products.length === 0 || body.force) && Array.isArray(body.products) && body.products.length > 0) {
-        store.products = body.products;
+        store.products = body.products
+          .filter((p) => p && typeof p === 'object' && p.name)
+          .map(stripRuntimeCacheFields);
         store.version = 2;
         scheduleSave();
         broadcastEvent('products_synced', { products: store.products });
       }
       return sendJSON(res, 200, { ok: true, products: store.products });
     } catch (err) {
-      return sendJSON(res, 400, { ok: false, error: err.message });
+      return sendError(res, err, 400);
     }
   }
 
   // 4. Create or Update Product (Camera Photo Registration)
   if (pathname === '/api/products' && req.method === 'POST') {
     try {
-      const product = await parseBody(req);
+      const product = stripRuntimeCacheFields(await parseBody(req));
       if (!product.name) {
         return sendJSON(res, 400, { ok: false, error: '產品名稱為必填' });
       }
@@ -339,10 +459,21 @@ const server = http.createServer(async (req, res) => {
           stock: Number(product.stock ?? existing.stock),
           expiryDate: product.expiryDate !== undefined ? String(product.expiryDate) : (existing.expiryDate || ''),
           minStock: Number(product.minStock ?? existing.minStock ?? 5),
+          photoSlots: Array.isArray(product.photoSlots) ? product.photoSlots : (existing.photoSlots || []),
+          photoFullSlots: Array.isArray(product.photoFullSlots) ? product.photoFullSlots : (existing.photoFullSlots || []),
+          photoDescriptorSlots: Array.isArray(product.photoDescriptorSlots)
+            ? product.photoDescriptorSlots
+            : (existing.photoDescriptorSlots || []),
+          photoNeuralSlots: Array.isArray(product.photoNeuralSlots)
+            ? product.photoNeuralSlots
+            : (existing.photoNeuralSlots || []),
           descriptors: Array.isArray(product.descriptors) && product.descriptors.length > 0
             ? product.descriptors
             : existing.descriptors,
-          descriptorVersion: product.descriptorVersion || existing.descriptorVersion || 2,
+          neuralDescriptors: Array.isArray(product.neuralDescriptors)
+            ? product.neuralDescriptors
+            : (existing.neuralDescriptors || []),
+          descriptorVersion: product.descriptorVersion || existing.descriptorVersion || 5,
           isCameraRegistered: Boolean(product.isCameraRegistered ?? existing.isCameraRegistered),
           updatedAt: now
         };
@@ -359,16 +490,21 @@ const server = http.createServer(async (req, res) => {
           category: product.category || '一般商品',
           price: Number(product.price) || 0,
           cost: Number(product.cost) || 0,
-          stock: Number.isFinite(Number(product.stock)) ? Number(product.stock) : 10,
+          stock: hasFiniteNumber(product.stock) ? Number(product.stock) : 10,
           expiryDate: product.expiryDate ? String(product.expiryDate).trim() : '',
-          minStock: Number.isFinite(Number(product.minStock)) ? Number(product.minStock) : 5,
+          minStock: hasFiniteNumber(product.minStock) ? Number(product.minStock) : 5,
           unit: product.unit || '件',
           location: product.location || 'A-01',
           spec: product.spec || '',
           description: product.description || '',
           thumbnail: product.thumbnail || '',
+          photoSlots: Array.isArray(product.photoSlots) ? product.photoSlots : [],
+          photoFullSlots: Array.isArray(product.photoFullSlots) ? product.photoFullSlots : [],
+          photoDescriptorSlots: Array.isArray(product.photoDescriptorSlots) ? product.photoDescriptorSlots : [],
+          photoNeuralSlots: Array.isArray(product.photoNeuralSlots) ? product.photoNeuralSlots : [],
           descriptors: Array.isArray(product.descriptors) ? product.descriptors : [],
-          descriptorVersion: product.descriptorVersion || 2,
+          neuralDescriptors: Array.isArray(product.neuralDescriptors) ? product.neuralDescriptors : [],
+          descriptorVersion: product.descriptorVersion || 5,
           isCameraRegistered: Boolean(product.isCameraRegistered),
           colorAccent: product.colorAccent || '#10b981',
           virtualPresetId: product.virtualPresetId || null,
@@ -381,7 +517,7 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(res, 201, { ok: true, product: newProduct, mode: 'created' });
       }
     } catch (err) {
-      return sendJSON(res, 400, { ok: false, error: err.message });
+      return sendError(res, err, 400);
     }
   }
 
@@ -389,7 +525,7 @@ const server = http.createServer(async (req, res) => {
   if (pathname.startsWith('/api/products/') && req.method === 'PATCH') {
     try {
       const id = decodeURIComponent(pathname.slice('/api/products/'.length));
-      const body = await parseBody(req);
+      const body = stripRuntimeCacheFields(await parseBody(req));
       const product = store.products.find((p) => p.id === id);
       if (!product) {
         return sendJSON(res, 404, { ok: false, error: '找不到該產品' });
@@ -406,17 +542,25 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.location === 'string') product.location = body.location;
       if (typeof body.spec === 'string') product.spec = body.spec;
       if (Array.isArray(body.descriptors) && body.descriptors.length > 0) {
-        product.descriptors = body.descriptors.slice(-24);
+        product.descriptors = body.descriptors.slice(-40);
       } else if (
         Array.isArray(body.newDescriptor) ||
         (typeof body.newDescriptor === 'string' && body.newDescriptor.startsWith('q1:'))
       ) {
         product.descriptors = product.descriptors || [];
         product.descriptors.push(body.newDescriptor);
-        if (product.descriptors.length > 24) {
-          product.descriptors = product.descriptors.slice(-24);
+        if (product.descriptors.length > 40) {
+          product.descriptors = product.descriptors.slice(-40);
         }
       }
+      if (Array.isArray(body.neuralDescriptors)) {
+        product.neuralDescriptors = body.neuralDescriptors.slice(-40);
+      }
+      if (Array.isArray(body.photoSlots)) product.photoSlots = body.photoSlots;
+      if (Array.isArray(body.photoFullSlots)) product.photoFullSlots = body.photoFullSlots;
+      if (Array.isArray(body.photoDescriptorSlots)) product.photoDescriptorSlots = body.photoDescriptorSlots;
+      if (Array.isArray(body.photoNeuralSlots)) product.photoNeuralSlots = body.photoNeuralSlots;
+      if (typeof body.descriptorVersion === 'number') product.descriptorVersion = body.descriptorVersion;
       if (body.thumbnail) product.thumbnail = body.thumbnail;
       product.updatedAt = Date.now();
 
@@ -424,7 +568,7 @@ const server = http.createServer(async (req, res) => {
       broadcastEvent('product_upserted', { product });
       return sendJSON(res, 200, { ok: true, product });
     } catch (err) {
-      return sendJSON(res, 400, { ok: false, error: err.message });
+      return sendError(res, err, 400);
     }
   }
 
@@ -435,11 +579,14 @@ const server = http.createServer(async (req, res) => {
       const list = Array.isArray(body.products) ? body.products : [];
       const now = Date.now();
       let upsertedCount = 0;
-      for (const item of list) {
-        if (!item || !item.name) continue;
+      for (const rawItem of list) {
+        if (!rawItem || !rawItem.name) continue;
+        const item = stripRuntimeCacheFields(rawItem);
         const idx = store.products.findIndex(
           (p) => (item.id && p.id === item.id) || (item.sku && p.sku === item.sku)
         );
+        const hasStock = hasFiniteNumber(item.stock);
+        const hasMinStock = hasFiniteNumber(item.minStock);
         if (idx >= 0) {
           const existing = store.products[idx];
           if (!item.updatedAt || !existing.updatedAt || item.updatedAt >= existing.updatedAt) {
@@ -447,14 +594,26 @@ const server = http.createServer(async (req, res) => {
               ...existing,
               ...item,
               id: existing.id,
-              price: Number(item.price ?? existing.price) || 0,
-              cost: Number(item.cost ?? existing.cost) || 0,
-              stock: Number(item.stock ?? existing.stock) || 0,
+              price: hasFiniteNumber(item.price) ? Number(item.price) : (Number(existing.price) || 0),
+              cost: hasFiniteNumber(item.cost) ? Number(item.cost) : (Number(existing.cost) || 0),
+              stock: hasStock ? Number(item.stock) : (Number(existing.stock) || 0),
               expiryDate: item.expiryDate !== undefined ? String(item.expiryDate) : (existing.expiryDate || ''),
+              photoSlots: Array.isArray(item.photoSlots) ? item.photoSlots : (existing.photoSlots || []),
+              photoFullSlots: Array.isArray(item.photoFullSlots) ? item.photoFullSlots : (existing.photoFullSlots || []),
+              photoDescriptorSlots: Array.isArray(item.photoDescriptorSlots)
+                ? item.photoDescriptorSlots
+                : (existing.photoDescriptorSlots || []),
+              photoNeuralSlots: Array.isArray(item.photoNeuralSlots)
+                ? item.photoNeuralSlots
+                : (existing.photoNeuralSlots || []),
               descriptors:
                 Array.isArray(item.descriptors) && item.descriptors.length > 0
                   ? item.descriptors
                   : existing.descriptors,
+              neuralDescriptors: Array.isArray(item.neuralDescriptors)
+                ? item.neuralDescriptors
+                : (existing.neuralDescriptors || []),
+              descriptorVersion: item.descriptorVersion || existing.descriptorVersion || 5,
               updatedAt: item.updatedAt || now
             };
             upsertedCount++;
@@ -468,15 +627,20 @@ const server = http.createServer(async (req, res) => {
             category: item.category || '一般商品',
             price: Number(item.price) || 0,
             cost: Number(item.cost) || 0,
-            stock: Number(item.stock) ?? 10,
+            stock: hasStock ? Number(item.stock) : 10,
             expiryDate: item.expiryDate ? String(item.expiryDate).trim() : '',
-            minStock: Number(item.minStock) ?? 5,
+            minStock: hasMinStock ? Number(item.minStock) : 5,
             unit: item.unit || '件',
             location: item.location || 'A-01',
             spec: item.spec || '',
             thumbnail: item.thumbnail || '',
+            photoSlots: Array.isArray(item.photoSlots) ? item.photoSlots : [],
+            photoFullSlots: Array.isArray(item.photoFullSlots) ? item.photoFullSlots : [],
+            photoDescriptorSlots: Array.isArray(item.photoDescriptorSlots) ? item.photoDescriptorSlots : [],
+            photoNeuralSlots: Array.isArray(item.photoNeuralSlots) ? item.photoNeuralSlots : [],
             descriptors: Array.isArray(item.descriptors) ? item.descriptors : [],
-            descriptorVersion: item.descriptorVersion || 2,
+            neuralDescriptors: Array.isArray(item.neuralDescriptors) ? item.neuralDescriptors : [],
+            descriptorVersion: item.descriptorVersion || 5,
             isCameraRegistered: Boolean(item.isCameraRegistered),
             virtualPresetId: item.virtualPresetId || null,
             createdAt: item.createdAt || now,
@@ -489,7 +653,7 @@ const server = http.createServer(async (req, res) => {
       broadcastEvent('products_synced', { products: store.products });
       return sendJSON(res, 200, { ok: true, upsertedCount, products: store.products });
     } catch (err) {
-      return sendJSON(res, 400, { ok: false, error: err.message });
+      return sendError(res, err, 400);
     }
   }
 
@@ -524,31 +688,38 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(res, 200, { ok: true, order: existingOrder, updatedProducts: [], deduplicated: true });
       }
 
-      // First pass: validate all items before mutating any stock (strict atomicity)
+      // First pass: validate all items and cumulative per-product quantities before mutating any stock (strict atomicity)
       const validated = [];
+      const qtyByProductId = new Map();
       for (const item of items) {
         const product = store.products.find((p) => p.id === item.productId);
         if (!product) {
           return sendJSON(res, 400, { ok: false, error: `產品不存在: ${item.name || item.productId}` });
         }
         const qty = Math.max(1, Math.floor(Number(item.quantity) || 1));
-        if (product.stock < qty) {
+        const cumulative = (qtyByProductId.get(product.id) || 0) + qty;
+        if (product.stock < cumulative) {
           return sendJSON(res, 400, {
             ok: false,
-            error: `「${product.name}」庫存不足（剩餘 ${product.stock} ${product.unit || '件'}，欲購買 ${qty} 件）`
+            error: `「${product.name}」庫存不足（剩餘 ${product.stock} ${product.unit || '件'}，欲購買 ${cumulative} 件）`
           });
         }
+        qtyByProductId.set(product.id, cumulative);
         validated.push({ product, qty });
       }
 
       // Second pass: commit stock deductions
       const updatedProducts = [];
+      const updatedProductSet = new Set();
       let subtotal = 0;
       const orderItems = [];
       for (const { product, qty } of validated) {
         product.stock -= qty;
         product.updatedAt = Date.now();
-        updatedProducts.push(product);
+        if (!updatedProductSet.has(product.id)) {
+          updatedProductSet.add(product.id);
+          updatedProducts.push(product);
+        }
 
         const lineTotal = +(product.price * qty).toFixed(2);
         subtotal += lineTotal;
@@ -590,7 +761,7 @@ const server = http.createServer(async (req, res) => {
 
       return sendJSON(res, 201, { ok: true, order, updatedProducts });
     } catch (err) {
-      return sendJSON(res, 400, { ok: false, error: err.message });
+      return sendError(res, err, 400);
     }
   }
 
@@ -621,7 +792,13 @@ const server = http.createServer(async (req, res) => {
       }
       allOrders.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-      const csvEscape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csvEscape = (v) => {
+        let s = String(v ?? '');
+        if (/^[=+\-@\t\r]/.test(s)) {
+          s = "'" + s;
+        }
+        return `"${s.replace(/"/g, '""')}"`;
+      };
       const rows = ['\uFEFF訂單編號,交易時間,付款方式,總件數,小計(NT$),折扣(NT$),實收總額(NT$),購買明細'];
       for (const o of allOrders) {
         const dt = new Date(o.createdAt || Date.now()).toISOString();
@@ -639,6 +816,7 @@ const server = http.createServer(async (req, res) => {
       }
       const csvBuf = Buffer.from(rows.join('\r\n'), 'utf8');
       res.writeHead(200, {
+        ...SECURITY_HEADERS,
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="visionpos-orders-${getLocalDayKey()}.csv"`,
         'Content-Length': csvBuf.length,
@@ -651,6 +829,84 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // 7c. Service Health Probe
+  if (pathname === '/api/health' && req.method === 'GET') {
+    const mem = process.memoryUsage();
+    return sendJSON(res, 200, {
+      ok: true,
+      status: 'healthy',
+      version: APP_VERSION,
+      uptimeSec: Math.floor(process.uptime()),
+      productCount: store.products.length,
+      orderCount: store.orders.length,
+      connectedClients: sseClients.size,
+      updatedAt: store.updatedAt,
+      rssMB: +(mem.rss / 1048576).toFixed(2)
+    });
+  }
+
+  // 7d. Full Store Backup Export (Admin PIN protected when configured)
+  if (pathname === '/api/backup' && req.method === 'GET') {
+    if (!checkAdminAuth(req)) {
+      return sendJSON(res, 403, { ok: false, error: '需要管理員權限 PIN 碼' });
+    }
+    const backupPayload = {
+      ok: true,
+      schemaVersion: 2,
+      version: APP_VERSION,
+      exportedAt: Date.now(),
+      updatedAt: store.updatedAt,
+      products: store.products,
+      orders: store.orders
+    };
+    const buf = Buffer.from(JSON.stringify(backupPayload), 'utf8');
+    res.writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="jiku-backup-${getLocalDayKey()}.json"`,
+      'Content-Length': buf.length,
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': getCorsOrigin()
+    });
+    res.end(buf);
+    return;
+  }
+
+  // 7e. Full Store Backup Restore (Admin PIN protected when configured)
+  if (pathname === '/api/restore' && req.method === 'POST') {
+    if (!checkAdminAuth(req)) {
+      return sendJSON(res, 403, { ok: false, error: '需要管理員權限 PIN 碼' });
+    }
+    try {
+      const body = await parseBody(req);
+      if (!body || !Array.isArray(body.products)) {
+        return sendJSON(res, 400, { ok: false, error: '備份檔案缺少 products 陣列' });
+      }
+      store.products = body.products
+        .filter((p) => p && typeof p === 'object' && p.name)
+        .map(stripRuntimeCacheFields);
+      if (Array.isArray(body.orders)) {
+        store.orders = body.orders
+          .filter((o) => o && typeof o === 'object')
+          .slice(0, 200);
+      }
+      store.version = 2;
+      store.updatedAt = Date.now();
+      flushDiskWriteSync();
+      broadcastEvent('products_synced', {
+        products: store.products,
+        orders: store.orders.slice(0, 50)
+      });
+      return sendJSON(res, 200, {
+        ok: true,
+        restoredProducts: store.products.length,
+        restoredOrders: store.orders.length
+      });
+    } catch (err) {
+      return sendError(res, err, 400);
+    }
+  }
+
   // 8. Reset Demo Data
   if (pathname === '/api/reset' && req.method === 'POST') {
     if (!checkAdminAuth(req)) {
@@ -658,13 +914,15 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const body = await parseBody(req);
-      store.products = Array.isArray(body.products) ? body.products : [];
+      store.products = Array.isArray(body.products)
+        ? body.products.filter((p) => p && typeof p === 'object' && p.name).map(stripRuntimeCacheFields)
+        : [];
       store.orders = [];
       scheduleSave();
       broadcastEvent('products_synced', { products: store.products, orders: [] });
       return sendJSON(res, 200, { ok: true, products: store.products });
     } catch (err) {
-      return sendJSON(res, 400, { ok: false, error: err.message });
+      return sendError(res, err, 400);
     }
   }
 
@@ -672,7 +930,16 @@ const server = http.createServer(async (req, res) => {
   let decodedPathname = pathname;
   try {
     decodedPathname = decodeURIComponent(pathname);
-  } catch (_) {}
+  } catch (_) {
+    res.writeHead(400, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('400 Bad Request');
+    return;
+  }
+  if (decodedPathname.indexOf('\0') !== -1) {
+    res.writeHead(400, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('400 Bad Request');
+    return;
+  }
 
   if (
     (decodedPathname === '/VisionPOS-Xiaomi15.apk' ||
@@ -684,7 +951,7 @@ const server = http.createServer(async (req, res) => {
     const redirectTarget = decodedPathname.endsWith('.apk')
       ? '/' + encodeURIComponent('即庫系統.apk')
       : '/' + encodeURIComponent('即庫系統.html');
-    res.writeHead(302, { Location: redirectTarget });
+    res.writeHead(302, { ...SECURITY_HEADERS, Location: redirectTarget });
     res.end();
     return;
   }
@@ -700,6 +967,7 @@ const server = http.createServer(async (req, res) => {
       const asciiFallback = isApk ? 'JiKu-System.apk' : 'JiKu-System.html';
       const utf8Encoded = encodeURIComponent(bundleName);
       res.writeHead(200, {
+        ...SECURITY_HEADERS,
         'Content-Type': isApk ? 'application/vnd.android.package-archive' : 'text/html; charset=utf-8',
         'Content-Length': stat.size,
         'Content-Disposition': isApk
@@ -717,19 +985,19 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 9. Static File Serving with In-Memory Brotli/Gzip Pre-Compression & ETag 304 Revalidation
-  let safePath = path.normalize(pathname).replace(/^(\.\.[/\\])+/, '');
-  if (safePath === '/' || safePath === '\\') safePath = '/index.html';
-  const filePath = path.join(PUBLIC_DIR, safePath);
+  const publicRoot = path.resolve(PUBLIC_DIR);
+  const relPath = path.posix.normalize(decodedPathname === '/' ? '/index.html' : decodedPathname).replace(/^\/+/, '');
+  const filePath = path.resolve(publicRoot, relPath || 'index.html');
 
-  if (!filePath.startsWith(PUBLIC_DIR)) {
-    res.writeHead(403);
+  if (filePath !== publicRoot && !filePath.startsWith(publicRoot + path.sep)) {
+    res.writeHead(403, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Forbidden');
     return;
   }
 
   fs.stat(filePath, (err, stats) => {
     if (err || !stats.isFile()) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('404 Not Found');
       return;
     }
@@ -740,6 +1008,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, {
+        ...SECURITY_HEADERS,
         ETag: etag,
         'Cache-Control': 'public, max-age=0, must-revalidate'
       });
@@ -766,6 +1035,7 @@ const server = http.createServer(async (req, res) => {
       if (cached) {
         const acceptEnc = req.headers['accept-encoding'] || '';
         const headers = {
+          ...SECURITY_HEADERS,
           'Content-Type': contentType,
           ETag: etag,
           'Cache-Control': 'public, max-age=0, must-revalidate',
@@ -793,6 +1063,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': contentType,
       ETag: etag,
       'Cache-Control': 'public, max-age=0, must-revalidate'
@@ -801,6 +1072,18 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[VisionPOS] Ultra-Low-Latency Edge Server running on http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  const shutdown = () => {
+    flushDiskWriteSync();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 500).unref();
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`[VisionPOS] Ultra-Low-Latency Edge Server running on http://localhost:${PORT}`);
+  });
+}
+
+module.exports = { server, store, flushDiskWriteSync };

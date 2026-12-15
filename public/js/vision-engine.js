@@ -22,6 +22,7 @@
   const ATLAS_SIZE = 88; // Single GPU readback atlas covering up to 1.34x outer multi-crop
   const THUMB_SIZE = 128; // 128x128 crisp Retina WebP/JPEG thumbnail
   const DESCRIPTOR_DIM = 144;
+  const CCVD_DESCRIPTOR_VERSION = 5;
   const MOTION_GRID_SIZE = 16;
   const MOTION_POINTS = MOTION_GRID_SIZE * MOTION_GRID_SIZE; // 256
 
@@ -58,6 +59,8 @@
     invBorderCount: 1,
     invRingWeights: new Float32Array(3),
     invQuadWeights: new Float32Array(4),
+    ringWeightSums: new Float32Array(3),
+    quadWeightSums: new Float32Array(4),
     invEdgeRingCounts: new Float32Array(8),
     prevMotionGrid: new Uint8Array(MOTION_POINTS),
     currMotionGrid: new Uint8Array(MOTION_POINTS),
@@ -286,6 +289,11 @@
     const vec = outputMode instanceof Float32Array ? outputMode : arena.workDescriptor;
     vec.fill(0);
 
+    const ringWSums = arena.ringWeightSums;
+    const quadWSums = arena.quadWeightSums;
+    ringWSums.fill(0);
+    quadWSums.fill(0);
+
     const lumGrid = arena.lumGrid;
     const weights = arena.centerWeights;
     const borderMask = arena.borderMask;
@@ -458,7 +466,9 @@
       varSat += relS * relS * w;
 
       // Part B1 [48..71]: 3 Concentric Radial Rings
-      const baseRing = 48 + (ringLUT[i] << 3);
+      const rIdx = ringLUT[i];
+      ringWSums[rIdx] += w;
+      const baseRing = 48 + (rIdx << 3);
       vec[baseRing] += relR * w;
       vec[baseRing + 1] += relG * w;
       vec[baseRing + 2] += relB * w;
@@ -474,6 +484,10 @@
       const qw1 = quadLUT[qIdx + 1] * sal;
       const qw2 = quadLUT[qIdx + 2] * sal;
       const qw3 = quadLUT[qIdx + 3] * sal;
+      quadWSums[0] += qw0;
+      quadWSums[1] += qw1;
+      quadWSums[2] += qw2;
+      quadWSums[3] += qw3;
 
       vec[72] += rg * qw0; vec[73] += yb * qw0; vec[74] += relR * qw0; vec[75] += relG * qw0; vec[76] += relB * qw0; vec[77] += relL * qw0;
       vec[78] += rg * qw1; vec[79] += yb * qw1; vec[80] += relR * qw1; vec[81] += relG * qw1; vec[82] += relB * qw1; vec[83] += relL * qw1;
@@ -482,13 +496,13 @@
     }
 
     for (let rIdx = 0; rIdx < 3; rIdx++) {
-      const invR = arena.invRingWeights[rIdx];
+      const invR = 1.0 / (ringWSums[rIdx] || 1.0);
       const baseRing = 48 + (rIdx << 3);
       for (let k = 0; k < 8; k++) vec[baseRing + k] *= invR;
     }
 
     for (let q = 0; q < 4; q++) {
-      const invQ = arena.invQuadWeights[q];
+      const invQ = 1.0 / (quadWSums[q] || 1.0);
       const baseQ = 72 + q * 6;
       for (let k = 0; k < 6; k++) vec[baseQ + k] *= invQ;
     }
@@ -554,38 +568,41 @@
       vec[120 + b] = bandEnergy * invBand;
     }
 
-    // 4. Part D [128..143]: Exposure-Invariant Chromaticity Ratios & Foreground Contrast
-    const sumGlobalRGB = meanR + meanG + meanB + 0.03;
-    const sumInnerRGB = innerR + innerG + innerB + 0.03;
-    vec[128] = innerR / sumInnerRGB - 0.333;
-    vec[129] = innerG / sumInnerRGB - 0.333;
-    vec[130] = innerB / sumInnerRGB - 0.333;
-    vec[131] = meanR / sumGlobalRGB - 0.333;
-    vec[132] = meanG / sumGlobalRGB - 0.333;
-    vec[133] = meanB / sumGlobalRGB - 0.333;
-    vec[134] = innerR - meanR;
-    vec[135] = innerG - meanG;
-    vec[136] = innerB - meanB;
+    // 4. Part D [128..143]: White-Balanced Exposure-Invariant Chromaticity Ratios & Foreground Contrast
+    const wbInnerR = Math.min(1.0, innerR * gainR);
+    const wbInnerG = Math.min(1.0, innerG * gainG);
+    const wbInnerB = Math.min(1.0, innerB * gainB);
+    const sumGlobalRGB = wbMeanR + wbMeanG + wbMeanB + 0.03;
+    const sumInnerRGB = wbInnerR + wbInnerG + wbInnerB + 0.03;
+    vec[128] = wbInnerR / sumInnerRGB - 0.333;
+    vec[129] = wbInnerG / sumInnerRGB - 0.333;
+    vec[130] = wbInnerB / sumInnerRGB - 0.333;
+    vec[131] = wbMeanR / sumGlobalRGB - 0.333;
+    vec[132] = wbMeanG / sumGlobalRGB - 0.333;
+    vec[133] = wbMeanB / sumGlobalRGB - 0.333;
+    vec[134] = wbInnerR - wbMeanR;
+    vec[135] = wbInnerG - wbMeanG;
+    vec[136] = wbInnerB - wbMeanB;
     vec[137] = innerLum - meanLum;
     vec[138] = innerSat - meanSat;
-    vec[139] = innerR - innerG;
-    vec[140] = 0.5 * (innerR + innerG) - innerB;
+    vec[139] = wbInnerR - wbInnerG;
+    vec[140] = 0.5 * (wbInnerR + wbInnerG) - wbInnerB;
     vec[141] = Math.sqrt(varRG * invW);
     vec[142] = Math.sqrt(varYB * invW);
     vec[143] = Math.sqrt(varLum * invW) - Math.sqrt(varSat * invW);
 
-    // Balanced perceptual sub-block normalization (CCVD-144 v4: Structure & Spatial Layout First)
-    // Color blocks (~41%): foreground-weighted color + spatial color layout
-    // Structure blocks (~59%): 4x4 luminance layout + HOG edge orientation + structural contrast
-    normalizeSlice(vec, 0, 16, 0.32);
-    normalizeSlice(vec, 16, 8, 0.07);
-    normalizeSlice(vec, 24, 16, 0.14);
-    normalizeSlice(vec, 40, 8, 0.04);
-    normalizeSlice(vec, 48, 24, 0.18);
-    normalizeSlice(vec, 72, 24, 0.13);
-    normalizeSlice(vec, 96, 16, 0.11);
-    normalizeSlice(vec, 112, 16, 0.06);
-    normalizeSlice(vec, 128, 16, 0.13);
+    // Balanced perceptual sub-block normalization (CCVD-144 v5: sqrt(target dot-product energy share))
+    // Color & Tone (~51%): 22% Inner Hue + 10% Inner Sat/Val + 7% Outer Hue + 4% Outer Sat/Val + 8% WB Chromaticity
+    // Spatial & Edge (~49%): 15% Radial Rings + 14% Bilinear Quadrants + 13% Edge HOG + 7% Radial Edge/Bands
+    normalizeSlice(vec, 0, 16, 0.469);
+    normalizeSlice(vec, 16, 8, 0.316);
+    normalizeSlice(vec, 24, 16, 0.265);
+    normalizeSlice(vec, 40, 8, 0.200);
+    normalizeSlice(vec, 48, 24, 0.387);
+    normalizeSlice(vec, 72, 24, 0.374);
+    normalizeSlice(vec, 96, 16, 0.361);
+    normalizeSlice(vec, 112, 16, 0.265);
+    normalizeSlice(vec, 128, 16, 0.283);
 
     // Final global L2 normalization
     normalizeSlice(vec, 0, DESCRIPTOR_DIM, 1.0);
@@ -725,7 +742,7 @@
 
       if (sourceMode === 'virtual' && activeVirtualPresetId && p.virtualPresetId === activeVirtualPresetId) {
         ensureProductCache(p);
-        candidates.push({ product: p, similarity: 0.994 });
+        candidates.push({ product: p, similarity: 0.994, bestQueryVec: primaryVec });
         continue;
       }
 
@@ -739,7 +756,7 @@
         const base = i * DESCRIPTOR_DIM;
         for (let k = 0; k < DESCRIPTOR_DIM; k++) cDot += primaryVec[k] * flatMatrix[base + k];
         if (cDot < 0.16) {
-          if (cDot > 0) candidates.push({ product: p, similarity: cDot });
+          if (cDot > 0) candidates.push({ product: p, similarity: cDot, bestQueryVec: primaryVec });
           continue;
         }
       } else if (f32List.length >= 4 && p._centroid) {
@@ -747,7 +764,7 @@
         const cVec = p._centroid;
         for (let k = 0; k < DESCRIPTOR_DIM; k++) cDot += primaryVec[k] * cVec[k];
         if (cDot < 0.14) {
-          if (cDot > 0) candidates.push({ product: p, similarity: cDot });
+          if (cDot > 0) candidates.push({ product: p, similarity: cDot, bestQueryVec: primaryVec });
           continue;
         }
       }
@@ -760,7 +777,7 @@
       }
 
       if (maxSim > 0) {
-        candidates.push({ product: p, similarity: maxSim });
+        candidates.push({ product: p, similarity: maxSim, bestQueryVec: primaryVec });
       }
     }
 
@@ -787,7 +804,10 @@
               const ref = f32List[d];
               let dot = 0;
               for (let k = 0; k < DESCRIPTOR_DIM; k++) dot += qVec[k] * ref[k];
-              if (dot > maxSim) maxSim = dot;
+              if (dot > maxSim) {
+                maxSim = dot;
+                entry.bestQueryVec = qVec;
+              }
             }
           }
           entry.similarity = maxSim > 1 ? 1 : maxSim;
@@ -802,51 +822,60 @@
       secondBestScore = candidates.length > 1 ? Math.min(1, candidates[1].similarity) : 0;
     }
 
-    // Stage 3: Dual Fine Sub-Vector Verification (Color [0..71] + Structure [72..127])
-    // Prevents BOTH same-color/different-product AND same-shape/different-flavor false positives
-    let passesStructureGate = true;
-    let passesColorGate = true;
-    if (isRealCameraMode && bestProduct && primaryVec && bestProduct._f32Descs && bestProduct._f32Descs.length > 0) {
-      let bestStructSim = 0;
-      let bestColorSim = 0;
-      let qNormC = 0;
-      let qNormS = 0;
-      for (let k = 0; k < 48; k++) qNormC += primaryVec[k] * primaryVec[k];
-      for (let k = 72; k < 128; k++) qNormS += primaryVec[k] * primaryVec[k];
-      qNormC = Math.sqrt(qNormC);
-      qNormS = Math.sqrt(qNormS);
-      const refList = bestProduct._f32Descs;
-      for (let d = 0; d < refList.length; d++) {
-        const ref = refList[d];
-        if (qNormC > 1e-6) {
-          let dotC = 0;
-          let rNormC = 0;
-          for (let k = 0; k < 48; k++) {
-            dotC += primaryVec[k] * ref[k];
-            rNormC += ref[k] * ref[k];
-          }
-          rNormC = Math.sqrt(rNormC);
-          if (rNormC > 1e-6) {
-            const cSim = dotC / (qNormC * rNormC);
-            if (cSim > bestColorSim) bestColorSim = cSim;
-          }
-        }
-        if (qNormS > 1e-6) {
-          let dotS = 0;
-          let rNormS = 0;
-          for (let k = 72; k < 128; k++) {
-            dotS += primaryVec[k] * ref[k];
-            rNormS += ref[k] * ref[k];
-          }
-          rNormS = Math.sqrt(rNormS);
-          if (rNormS > 1e-6) {
-            const sSim = dotS / (qNormS * rNormS);
-            if (sSim > bestStructSim) bestStructSim = sSim;
+    // Stage 3: Paired (evalVec, ref) Dual Sub-Vector Verification (Color [0..47] + Structure [72..127])
+    // Requires at least one single reference descriptor to pass BOTH color and structure gates simultaneously
+    let passesPairGate = true;
+    if (isRealCameraMode && bestProduct && bestProduct._f32Descs && bestProduct._f32Descs.length > 0) {
+      const evalVec = (candidates[0] && candidates[0].bestQueryVec) || primaryVec;
+      if (evalVec) {
+        let qNormC = 0;
+        let qNormS = 0;
+        for (let k = 0; k < 48; k++) qNormC += evalVec[k] * evalVec[k];
+        for (let k = 72; k < 128; k++) qNormS += evalVec[k] * evalVec[k];
+        qNormC = Math.sqrt(qNormC);
+        qNormS = Math.sqrt(qNormS);
+        const hasColor = qNormC > 1e-6;
+        const hasStruct = qNormS > 1e-6;
+        if (hasColor || hasStruct) {
+          passesPairGate = false;
+          const refList = bestProduct._f32Descs;
+          for (let d = 0; d < refList.length; d++) {
+            const ref = refList[d];
+            let cOk = !hasColor;
+            if (hasColor) {
+              let dotC = 0;
+              let rNormC = 0;
+              for (let k = 0; k < 48; k++) {
+                dotC += evalVec[k] * ref[k];
+                rNormC += ref[k] * ref[k];
+              }
+              rNormC = Math.sqrt(rNormC);
+              if (rNormC > 1e-6 && dotC / (qNormC * rNormC) >= 0.60) {
+                cOk = true;
+              }
+            }
+            if (!cOk) continue;
+
+            let sOk = !hasStruct;
+            if (hasStruct) {
+              let dotS = 0;
+              let rNormS = 0;
+              for (let k = 72; k < 128; k++) {
+                dotS += evalVec[k] * ref[k];
+                rNormS += ref[k] * ref[k];
+              }
+              rNormS = Math.sqrt(rNormS);
+              if (rNormS > 1e-6 && dotS / (qNormS * rNormS) >= 0.60) {
+                sOk = true;
+              }
+            }
+            if (cOk && sOk) {
+              passesPairGate = true;
+              break;
+            }
           }
         }
       }
-      if (qNormC > 1e-6) passesColorGate = bestColorSim >= 0.62;
-      if (qNormS > 1e-6) passesStructureGate = bestStructSim >= 0.62;
     }
 
     const effectiveThreshold = isRealCameraMode
@@ -864,8 +893,7 @@
       bestProduct !== null &&
       bestScore >= effectiveThreshold &&
       passesMarginGate &&
-      passesColorGate &&
-      passesStructureGate;
+      passesPairGate;
     return {
       matched: isMatched,
       exactBarcode: false,
@@ -1691,47 +1719,153 @@
   }
 
   // ==========================================================================
-  // On-Device MobileNetV2 Neural Embedding Engine (Scheme B: WebGL + Offline Cache)
+  // On-Device MobileNetV2 Neural Embedding Engine (Async WebGL + Offline Cache)
   // ==========================================================================
   const NEURAL_INPUT_SIZE = 224;
+  const ML_CACHE_NAME = 'jiku-ml-v1';
+  const NEURAL_IDB_MODEL_URL = 'indexeddb://jiku-mobilenet-v2-a10';
   let neuralModel = null;
   let neuralLoadingPromise = null;
   let neuralCanvas = null;
   let neuralCtx = null;
+  let neuralStatus = 'idle'; // 'idle' | 'loading' | 'ready' | 'offline' | 'recovering'
+  let neuralContextLost = false;
+  let neuralConsecutiveErrors = 0;
+
+  function getNeuralStatus() {
+    return neuralStatus;
+  }
+
+  function injectInlineScript(codeText, src) {
+    var s = document.createElement('script');
+    s.type = 'text/javascript';
+    s.textContent = codeText;
+    s.setAttribute('data-neural-src', src);
+    s.setAttribute('data-loaded', '1');
+    document.head.appendChild(s);
+  }
 
   function loadExternalScriptOnce(src) {
-    return new Promise(function (resolve, reject) {
+    return (async function () {
       if (typeof document === 'undefined' || !document.head) {
-        reject(new Error('No DOM'));
-        return;
+        throw new Error('No DOM');
       }
-      var existing = document.querySelector('script[data-neural-src="' + src + '"]');
+      var existing =
+        typeof document.querySelector === 'function'
+          ? document.querySelector('script[data-neural-src="' + src + '"]')
+          : null;
       if (existing) {
         if (existing.getAttribute('data-loaded') === '1') {
-          resolve();
           return;
         }
-        existing.addEventListener('load', function () { resolve(); });
-        existing.addEventListener('error', function () { reject(new Error('Script load failed')); });
-        return;
+        if (existing.getAttribute('data-loading') === '1') {
+          await new Promise(function (resolve, reject) {
+            existing.addEventListener('load', function () { resolve(); });
+            existing.addEventListener('error', function () { reject(new Error('Script load failed')); });
+          });
+          return;
+        }
+        if (existing.parentNode && typeof existing.parentNode.removeChild === 'function') {
+          existing.parentNode.removeChild(existing);
+        }
       }
-      var s = document.createElement('script');
-      s.src = src;
-      s.async = true;
-      s.setAttribute('data-neural-src', src);
-      s.onload = function () {
-        s.setAttribute('data-loaded', '1');
-        resolve();
-      };
-      s.onerror = function () {
-        reject(new Error('Failed to load ' + src));
-      };
-      document.head.appendChild(s);
-    });
+
+      if (typeof caches !== 'undefined' && caches && typeof caches.open === 'function' && typeof fetch === 'function') {
+        try {
+          var cache = await caches.open(ML_CACHE_NAME);
+          var cachedRes = await cache.match(src);
+          if (cachedRes && cachedRes.ok) {
+            var cachedCode = await cachedRes.text();
+            if (cachedCode) {
+              injectInlineScript(cachedCode, src);
+              return;
+            }
+          }
+          var netRes = await fetch(src, { mode: 'cors' });
+          if (netRes && netRes.ok) {
+            if (typeof netRes.clone === 'function') {
+              await cache.put(src, netRes.clone()).catch(function () {});
+            }
+            var netCode = await netRes.text();
+            if (netCode) {
+              injectInlineScript(netCode, src);
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+
+      await new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = src;
+        s.async = true;
+        s.setAttribute('data-neural-src', src);
+        s.setAttribute('data-loading', '1');
+        s.onload = function () {
+          if (typeof s.removeAttribute === 'function') s.removeAttribute('data-loading');
+          s.setAttribute('data-loaded', '1');
+          resolve();
+        };
+        s.onerror = function () {
+          if (typeof s.removeAttribute === 'function') s.removeAttribute('data-loading');
+          if (s.parentNode && typeof s.parentNode.removeChild === 'function') {
+            s.parentNode.removeChild(s);
+          }
+          reject(new Error('Failed to load ' + src));
+        };
+        document.head.appendChild(s);
+      });
+    })();
   }
 
   function isNeuralReady() {
     return Boolean(neuralModel);
+  }
+
+  function attachWebGLRecoveryListener() {
+    try {
+      if (!global.tf || typeof global.tf.backend !== 'function') return;
+      var bk = global.tf.backend();
+      var glCanvas =
+        (bk && bk.gpgpu && bk.gpgpu.gl && bk.gpgpu.gl.canvas) ||
+        (bk && bk.canvas) ||
+        null;
+      if (glCanvas && typeof glCanvas.addEventListener === 'function' && !glCanvas._jikuContextBound) {
+        glCanvas._jikuContextBound = true;
+        glCanvas.addEventListener('webglcontextlost', function (ev) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          neuralContextLost = true;
+          neuralStatus = 'recovering';
+        });
+        glCanvas.addEventListener('webglcontextrestored', function () {
+          neuralContextLost = false;
+          neuralConsecutiveErrors = 0;
+          if (neuralModel) neuralStatus = 'ready';
+        });
+      }
+    } catch (_) {}
+  }
+
+  async function recoverNeuralBackend() {
+    if (!global.tf) return false;
+    neuralStatus = 'recovering';
+    try {
+      try {
+        await global.tf.setBackend('webgl');
+      } catch (_) {
+        try {
+          await global.tf.setBackend('cpu');
+        } catch (_e2) {}
+      }
+      await global.tf.ready();
+      attachWebGLRecoveryListener();
+      neuralContextLost = false;
+      neuralConsecutiveErrors = 0;
+      if (neuralModel) neuralStatus = 'ready';
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   function initNeuralEngine() {
@@ -1741,6 +1875,7 @@
       return Promise.resolve(false);
     }
 
+    neuralStatus = 'loading';
     neuralLoadingPromise = (async function () {
       try {
         if (typeof global.tf === 'undefined') {
@@ -1749,7 +1884,11 @@
         if (typeof global.mobilenet === 'undefined') {
           await loadExternalScriptOnce('https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js');
         }
-        if (!global.tf || !global.mobilenet) return false;
+        if (!global.tf || !global.mobilenet) {
+          neuralStatus = 'offline';
+          neuralLoadingPromise = null;
+          return false;
+        }
         try {
           await global.tf.setBackend('webgl');
         } catch (_) {
@@ -1758,18 +1897,65 @@
           } catch (_e2) {}
         }
         await global.tf.ready();
-        var model = await global.mobilenet.load({ version: 2, alpha: 1.0 });
-        if (global.tf && typeof global.tf.tidy === 'function') {
-          global.tf.tidy(function () {
-            var dummy = global.tf.zeros([1, NEURAL_INPUT_SIZE, NEURAL_INPUT_SIZE, 3]);
-            if (typeof model.infer === 'function') {
-              model.infer(dummy, true);
-            }
-          });
+        attachWebGLRecoveryListener();
+
+        var model = null;
+        var hasIdbCache = false;
+        if (global.tf.io && typeof global.tf.io.listModels === 'function') {
+          try {
+            var savedModels = await global.tf.io.listModels();
+            hasIdbCache = Boolean(savedModels && savedModels[NEURAL_IDB_MODEL_URL]);
+          } catch (_) {}
         }
+
+        if (hasIdbCache) {
+          try {
+            model = await global.mobilenet.load({
+              version: 2,
+              alpha: 1.0,
+              modelUrl: NEURAL_IDB_MODEL_URL,
+              inputRange: [0, 1]
+            });
+          } catch (_) {
+            model = null;
+            if (global.tf.io && typeof global.tf.io.removeModel === 'function') {
+              try {
+                await global.tf.io.removeModel(NEURAL_IDB_MODEL_URL);
+              } catch (_rm) {}
+            }
+          }
+        }
+
+        if (!model) {
+          model = await global.mobilenet.load({ version: 2, alpha: 1.0 });
+          if (model && model.model && typeof model.model.save === 'function') {
+            model.model.save(NEURAL_IDB_MODEL_URL).catch(function () {});
+          }
+        }
+
+        if (global.tf && typeof global.tf.tidy === 'function') {
+          var dummyEmb = global.tf.tidy(function () {
+            var dummy = global.tf.zeros([1, NEURAL_INPUT_SIZE, NEURAL_INPUT_SIZE, 3]);
+            return typeof model.infer === 'function' ? model.infer(dummy, true) : null;
+          });
+          try {
+            if (dummyEmb && typeof dummyEmb.data === 'function') {
+              await dummyEmb.data();
+            }
+          } finally {
+            if (dummyEmb && typeof dummyEmb.dispose === 'function') {
+              dummyEmb.dispose();
+            }
+          }
+        }
+
         neuralModel = model;
+        neuralContextLost = false;
+        neuralConsecutiveErrors = 0;
+        neuralStatus = 'ready';
         return true;
       } catch (_) {
+        neuralStatus = 'offline';
         neuralLoadingPromise = null;
         return false;
       }
@@ -1778,29 +1964,38 @@
     return neuralLoadingPromise;
   }
 
-  function packNeuralInt8(floatVec) {
-    if (!floatVec || !floatVec.length) return '';
-    var len = floatVec.length;
+  function normalizeNeuralFloat(rawFloat) {
+    if (!rawFloat || !rawFloat.length) return null;
+    var len = rawFloat.length;
     var mean = 0;
-    for (var m = 0; m < len; m++) mean += floatVec[m];
+    for (var m = 0; m < len; m++) mean += rawFloat[m];
     mean /= len;
+    var vec = new Float32Array(len);
     var norm = 0;
     for (var i = 0; i < len; i++) {
-      var d = floatVec[i] - mean;
-      norm += d * d;
+      var v = rawFloat[i] - mean;
+      vec[i] = v;
+      norm += v * v;
     }
     norm = Math.sqrt(norm);
-    if (norm < 1e-8) return '';
-    var invNorm = 1.0 / norm;
+    if (norm < 1e-8) return null;
+    var inv = 1.0 / norm;
+    for (var j = 0; j < len; j++) vec[j] *= inv;
+    return vec;
+  }
+
+  function packNormalizedNeuralInt8(normVec) {
+    if (!normVec || !normVec.length) return '';
+    var len = normVec.length;
     var maxAbs = 0;
     for (var j = 0; j < len; j++) {
-      var v = Math.abs((floatVec[j] - mean) * invNorm);
+      var v = normVec[j] < 0 ? -normVec[j] : normVec[j];
       if (v > maxAbs) maxAbs = v;
     }
     var scale = maxAbs > 1e-8 ? 127.0 / maxAbs : 127.0;
     var bytes = new Uint8Array(len);
     for (var k = 0; k < len; k++) {
-      var q = Math.round((floatVec[k] - mean) * invNorm * scale);
+      var q = Math.round(normVec[k] * scale);
       if (q > 127) q = 127;
       else if (q < -127) q = -127;
       bytes[k] = q & 0xff;
@@ -1811,6 +2006,11 @@
       return 'N2:' + btoa(bin);
     }
     return 'N2:' + Buffer.from(bytes).toString('base64');
+  }
+
+  function packNeuralInt8(floatVec) {
+    var normVec = normalizeNeuralFloat(floatVec);
+    return normVec ? packNormalizedNeuralInt8(normVec) : '';
   }
 
   function unpackNeuralInt8(b64Str) {
@@ -1878,25 +2078,56 @@
         var emb = neuralModel.infer(neuralCanvas, true);
         return emb.dataSync();
       });
-      if (!rawFloat || !rawFloat.length) return null;
-      var len = rawFloat.length;
-      var mean = 0;
-      for (var m = 0; m < len; m++) mean += rawFloat[m];
-      mean /= len;
-      var vec = new Float32Array(len);
-      var norm = 0;
-      for (var i = 0; i < len; i++) {
-        var v = rawFloat[i] - mean;
-        vec[i] = v;
-        norm += v * v;
-      }
-      norm = Math.sqrt(norm);
-      if (norm < 1e-8) return null;
-      var inv = 1.0 / norm;
-      for (var j = 0; j < len; j++) vec[j] *= inv;
-      return packToInt8 ? packNeuralInt8(vec) : vec;
+      var vec = normalizeNeuralFloat(rawFloat);
+      if (!vec) return null;
+      return packToInt8 ? packNormalizedNeuralInt8(vec) : vec;
     } catch (_) {
       return null;
+    }
+  }
+
+  async function extractNeuralEmbeddingAsync(sourceElem, roiRect, packToInt8) {
+    if (!neuralModel || !global.tf || !sourceElem) return null;
+    if (neuralContextLost || neuralConsecutiveErrors >= 2) {
+      await recoverNeuralBackend();
+    }
+    var ctx = ensureNeuralCanvas();
+    if (!ctx) return null;
+    var emb = null;
+    try {
+      if (roiRect && roiRect.sw > 0 && roiRect.sh > 0) {
+        ctx.drawImage(
+          sourceElem,
+          roiRect.sx,
+          roiRect.sy,
+          roiRect.sw,
+          roiRect.sh,
+          0,
+          0,
+          NEURAL_INPUT_SIZE,
+          NEURAL_INPUT_SIZE
+        );
+      } else {
+        ctx.drawImage(sourceElem, 0, 0, NEURAL_INPUT_SIZE, NEURAL_INPUT_SIZE);
+      }
+      emb = global.tf.tidy(function () {
+        return neuralModel.infer(neuralCanvas, true);
+      });
+      if (!emb) return null;
+      var rawFloat = typeof emb.data === 'function' ? await emb.data() : emb.dataSync();
+      neuralConsecutiveErrors = 0;
+      var vec = normalizeNeuralFloat(rawFloat);
+      if (!vec) return null;
+      return packToInt8 ? packNormalizedNeuralInt8(vec) : vec;
+    } catch (_) {
+      neuralConsecutiveErrors++;
+      return null;
+    } finally {
+      if (emb && typeof emb.dispose === 'function') {
+        try {
+          emb.dispose();
+        } catch (_d) {}
+      }
     }
   }
 
@@ -1908,8 +2139,9 @@
       }
       var img = new Image();
       img.onload = function () {
-        var packed = extractNeuralEmbedding(img, null, true);
-        resolve(packed);
+        extractNeuralEmbeddingAsync(img, null, true).then(resolve, function () {
+          resolve(null);
+        });
       };
       img.onerror = function () {
         resolve(null);
@@ -1922,7 +2154,11 @@
     if (!p || !Array.isArray(p.neuralDescriptors) || p.neuralDescriptors.length === 0) {
       return null;
     }
-    if (p._f32Neural && p._f32NeuralLen === p.neuralDescriptors.length) {
+    if (
+      p._f32Neural &&
+      p._f32NeuralSource === p.neuralDescriptors &&
+      p._f32NeuralLen === p.neuralDescriptors.length
+    ) {
       return p._f32Neural;
     }
     var list = [];
@@ -1930,9 +2166,131 @@
       var u = unpackNeuralInt8(p.neuralDescriptors[i]);
       if (u) list.push(u);
     }
-    p._f32Neural = list;
-    p._f32NeuralLen = p.neuralDescriptors.length;
+    var centroid = null;
+    if (list.length > 0 && list[0].length > 0) {
+      var dim = list[0].length;
+      centroid = new Float32Array(dim);
+      for (var d = 0; d < list.length; d++) {
+        var v = list[d];
+        if (v.length !== dim) continue;
+        for (var k = 0; k < dim; k++) centroid[k] += v[k];
+      }
+      normalizeSlice(centroid, 0, dim, 1.0);
+    }
+    Object.defineProperty(p, '_f32Neural', { value: list, writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(p, '_neuralCentroid', { value: centroid, writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(p, '_f32NeuralSource', { value: p.neuralDescriptors, writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(p, '_f32NeuralLen', { value: p.neuralDescriptors.length, writable: true, configurable: true, enumerable: false });
     return list;
+  }
+
+  var _flatNeuralIndex = {
+    count: 0,
+    dim: 0,
+    stampSum: 0,
+    matrix: null,
+    hasRow: null,
+    productsRef: null
+  };
+
+  function ensureFlatNeuralIndex(products) {
+    if (!Array.isArray(products)) return null;
+    var n = products.length;
+    if (n < 16) return null;
+    var stampSum = 0;
+    var neuralCount = 0;
+    var dim = 0;
+    for (var i = 0; i < n; i++) {
+      var p = products[i];
+      if (!p) continue;
+      var nLen = (p.neuralDescriptors && p.neuralDescriptors.length) || 0;
+      stampSum += (p.updatedAt || 0) + nLen * 31;
+      if (nLen > 0 && !(p.virtualPresetId && !p.isCameraRegistered)) {
+        neuralCount++;
+      }
+    }
+    if (neuralCount < 16) return null;
+    if (
+      _flatNeuralIndex.productsRef === products &&
+      _flatNeuralIndex.count === n &&
+      _flatNeuralIndex.stampSum === stampSum &&
+      _flatNeuralIndex.matrix
+    ) {
+      return _flatNeuralIndex;
+    }
+    for (var j = 0; j < n; j++) {
+      var list = ensureProductNeuralCache(products[j]);
+      if (list && list.length > 0 && list[0].length > 0) {
+        dim = list[0].length;
+        break;
+      }
+    }
+    if (!dim) return null;
+    var matrix = new Float32Array(n * dim);
+    var hasRow = new Uint8Array(n);
+    for (var k = 0; k < n; k++) {
+      var prod = products[k];
+      if (!prod || (prod.virtualPresetId && !prod.isCameraRegistered)) continue;
+      ensureProductNeuralCache(prod);
+      if (prod._neuralCentroid && prod._neuralCentroid.length === dim) {
+        matrix.set(prod._neuralCentroid, k * dim);
+        hasRow[k] = 1;
+      }
+    }
+    _flatNeuralIndex = {
+      count: n,
+      dim: dim,
+      stampSum: stampSum,
+      matrix: matrix,
+      hasRow: hasRow,
+      productsRef: products
+    };
+    return _flatNeuralIndex;
+  }
+
+  function computeCcvdPairSubScores(liveCCVD, product) {
+    var f32List = ensureProductCache(product);
+    if (!f32List || f32List.length === 0 || !liveCCVD) {
+      return { colorSim: -1, structSim: -1 };
+    }
+    var qNormC = 0;
+    var qNormS = 0;
+    for (var c = 0; c < 48; c++) qNormC += liveCCVD[c] * liveCCVD[c];
+    for (var s = 72; s < 128; s++) qNormS += liveCCVD[s] * liveCCVD[s];
+    qNormC = Math.sqrt(qNormC);
+    qNormS = Math.sqrt(qNormS);
+    var bestColorSim = qNormC > 1e-6 ? 0 : -1;
+    var bestStructSim = qNormS > 1e-6 ? 0 : -1;
+    for (var d = 0; d < f32List.length; d++) {
+      var ref = f32List[d];
+      if (qNormC > 1e-6) {
+        var dotC = 0;
+        var rNormC = 0;
+        for (var ck = 0; ck < 48; ck++) {
+          dotC += liveCCVD[ck] * ref[ck];
+          rNormC += ref[ck] * ref[ck];
+        }
+        rNormC = Math.sqrt(rNormC);
+        if (rNormC > 1e-6) {
+          var cSim = dotC / (qNormC * rNormC);
+          if (cSim > bestColorSim) bestColorSim = cSim;
+        }
+      }
+      if (qNormS > 1e-6) {
+        var dotS = 0;
+        var rNormS = 0;
+        for (var sk = 72; sk < 128; sk++) {
+          dotS += liveCCVD[sk] * ref[sk];
+          rNormS += ref[sk] * ref[sk];
+        }
+        rNormS = Math.sqrt(rNormS);
+        if (rNormS > 1e-6) {
+          var sSim = dotS / (qNormS * rNormS);
+          if (sSim > bestStructSim) bestStructSim = sSim;
+        }
+      }
+    }
+    return { colorSim: bestColorSim, structSim: bestStructSim };
   }
 
   function matchNeuralProducts(liveNeuralVec, products, threshold, liveCCVD) {
@@ -1940,13 +2298,34 @@
     if (!liveNeuralVec || !Array.isArray(products) || products.length === 0) {
       return null;
     }
+    var flatNeural = ensureFlatNeuralIndex(products);
     var candidates = [];
     var evaluatedCount = 0;
+    var skippedCount = 0;
     for (var i = 0; i < products.length; i++) {
       var p = products[i];
+      if (!p) continue;
+      if (p.virtualPresetId && !p.isCameraRegistered) continue;
       var nList = ensureProductNeuralCache(p);
-      if (!nList || nList.length === 0) continue;
+      if (!nList || nList.length === 0) {
+        if (p.isCameraRegistered || (Array.isArray(p.descriptors) && p.descriptors.length > 0)) {
+          skippedCount++;
+        }
+        continue;
+      }
       evaluatedCount++;
+      if (flatNeural && flatNeural.hasRow[i] && liveNeuralVec.length === flatNeural.dim) {
+        var cDot = 0;
+        var base = i * flatNeural.dim;
+        for (var ck = 0; ck < flatNeural.dim; ck++) cDot += liveNeuralVec[ck] * flatNeural.matrix[base + ck];
+        if (cDot < 0.20) {
+          if (cDot > 0) {
+            var clampedC = cDot > 1 ? 1 : cDot;
+            candidates.push({ product: p, neuralSim: clampedC, similarity: clampedC, colorSim: -1 });
+          }
+          continue;
+        }
+      }
       var maxSim = -1;
       for (var d = 0; d < nList.length; d++) {
         var ref = nList[d];
@@ -1956,44 +2335,53 @@
         if (dot > maxSim) maxSim = dot;
       }
       if (maxSim > 0) {
-        candidates.push({ product: p, similarity: maxSim > 1 ? 1 : maxSim });
+        var clamped = maxSim > 1 ? 1 : maxSim;
+        candidates.push({ product: p, neuralSim: clamped, similarity: clamped, colorSim: -1 });
       }
     }
     if (evaluatedCount === 0) return null;
-    candidates.sort(function (a, b) { return b.similarity - a.similarity; });
+    candidates.sort(function (a, b) { return b.neuralSim - a.neuralSim; });
 
-    var bestProduct = candidates.length > 0 ? candidates[0].product : null;
-    var bestScore = candidates.length > 0 ? candidates[0].similarity : 0;
+    // Smooth Hybrid Fusion on top-5 candidates (0.80 * neural + 0.20 * ccvdAux when neural < 0.88)
+    if (liveCCVD && candidates.length > 0) {
+      var topFuse = Math.min(candidates.length, 5);
+      for (var f = 0; f < topFuse; f++) {
+        var entry = candidates[f];
+        var sub = computeCcvdPairSubScores(liveCCVD, entry.product);
+        entry.colorSim = sub.colorSim;
+        entry.structSim = sub.structSim;
+        if (sub.colorSim >= 0 || sub.structSim >= 0) {
+          var cVal = sub.colorSim >= 0 ? sub.colorSim : 0;
+          var sVal = sub.structSim >= 0 ? sub.structSim : 0;
+          var ccvdAux =
+            sub.colorSim >= 0 && sub.structSim >= 0
+              ? 0.65 * cVal + 0.35 * sVal
+              : (sub.colorSim >= 0 ? cVal : sVal);
+          if (entry.neuralSim < 0.88 && ccvdAux > 0) {
+            entry.similarity = Math.min(1, 0.80 * entry.neuralSim + 0.20 * ccvdAux);
+          }
+        }
+      }
+      candidates.sort(function (a, b) { return b.similarity - a.similarity; });
+    }
+
+    var bestEntry = candidates.length > 0 ? candidates[0] : null;
+    var bestProduct = bestEntry ? bestEntry.product : null;
+    var bestScore = bestEntry ? bestEntry.similarity : 0;
     var secondBestScore = candidates.length > 1 ? candidates[1].similarity : 0;
     var margin = bestScore - Math.max(0, secondBestScore);
     var passesMargin = candidates.length < 2 || bestScore >= 0.78 || margin >= 0.06;
 
     // Hybrid Color Guard: prevents same-brand/different-flavor confusion (e.g., Red vs Blue packaging)
     var passesColorGuard = true;
-    if (bestProduct && liveCCVD && bestScore < 0.84) {
-      var f32ColorList = ensureProductCache(bestProduct);
-      if (f32ColorList && f32ColorList.length > 0) {
-        var qNormC = 0;
-        for (var c = 0; c < 48; c++) qNormC += liveCCVD[c] * liveCCVD[c];
-        qNormC = Math.sqrt(qNormC);
-        if (qNormC > 1e-6) {
-          var bestColorSim = 0;
-          for (var cd = 0; cd < f32ColorList.length; cd++) {
-            var cref = f32ColorList[cd];
-            var dotC = 0;
-            var rNormC = 0;
-            for (var ck = 0; ck < 48; ck++) {
-              dotC += liveCCVD[ck] * cref[ck];
-              rNormC += cref[ck] * cref[ck];
-            }
-            rNormC = Math.sqrt(rNormC);
-            if (rNormC > 1e-6) {
-              var cSim = dotC / (qNormC * rNormC);
-              if (cSim > bestColorSim) bestColorSim = cSim;
-            }
-          }
-          passesColorGuard = bestColorSim >= 0.45;
-        }
+    var bestColorSimilarity = bestEntry ? bestEntry.colorSim : -1;
+    if (bestEntry && liveCCVD && bestEntry.neuralSim < 0.86) {
+      if (bestColorSimilarity < 0) {
+        bestColorSimilarity = computeCcvdPairSubScores(liveCCVD, bestEntry.product).colorSim;
+        bestEntry.colorSim = bestColorSimilarity;
+      }
+      if (bestColorSimilarity >= 0) {
+        passesColorGuard = bestColorSimilarity >= 0.38;
       }
     }
 
@@ -2004,9 +2392,13 @@
       exactBarcode: false,
       matchedByBarcode: false,
       isNeural: true,
+      evaluatedCount: evaluatedCount,
+      skippedCount: skippedCount,
       product: isMatched ? bestProduct : null,
       bestCandidate: bestProduct,
       similarity: bestScore,
+      neuralSimilarity: bestEntry ? bestEntry.neuralSim : 0,
+      colorSimilarity: bestColorSimilarity >= 0 ? bestColorSimilarity : null,
       margin: margin,
       topCandidates: candidates.slice(0, 3)
     };
@@ -2017,24 +2409,30 @@
     ATLAS_SIZE,
     THUMB_SIZE,
     DESCRIPTOR_DIM,
+    CCVD_DESCRIPTOR_VERSION,
     VIRTUAL_STAGE_ITEMS,
     extractCCVD144,
     packDescriptorInt8,
     unpackDescriptor,
     ensureProductCache,
+    ensureProductNeuralCache,
     ensureFlatCatalogIndex,
+    ensureFlatNeuralIndex,
     deduplicateDescriptors,
     cosineSimilarity144,
     matchProducts,
     initNeuralEngine,
     isNeuralReady,
+    getNeuralStatus,
     packNeuralInt8,
     unpackNeuralInt8,
     extractNeuralEmbedding,
+    extractNeuralEmbeddingAsync,
     extractNeuralFromDataUrl,
     matchNeuralProducts,
     detectBarcode,
     computeMotionDelta,
+    computeSceneTextureEnergy,
     resetMotionGate,
     encodeThumbnail128,
     drawVirtualProduct,

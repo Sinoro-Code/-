@@ -17,7 +17,10 @@ PLATFORM_JAR="$SDK_DIR/platforms/android-34/android.jar"
 OUT_APK="$PROJECT_DIR/即庫系統.apk"
 LEGACY_APK="$PROJECT_DIR/VisionPOS-Android.apk"
 WORK_DIR="/tmp/visionpos-apk-build"
-KEYSTORE="$ANDROID_DIR/visionpos-release.jks"
+KEYSTORE="${VISIONPOS_KEYSTORE:-$ANDROID_DIR/visionpos-release.jks}"
+KEY_ALIAS="${VISIONPOS_KEY_ALIAS:-visionpos}"
+KS_PASS="${VISIONPOS_KS_PASS:-visionpos2026}"
+KEY_PASS="${VISIONPOS_KEY_PASS:-visionpos2026}"
 
 # Auto-bootstrap lightweight Android Build-Tools 34.0.0 + Platform 34 into /tmp/android-sdk if absent
 if [[ ! -x "$BUILD_TOOLS/aapt2" || ! -f "$PLATFORM_JAR" ]]; then
@@ -79,12 +82,12 @@ echo "[APK 5/6] 執行 4-byte zipalign 對齊 (相容 Android 5.0 至 Android 15
 if [[ ! -f "$KEYSTORE" ]]; then
   keytool -genkeypair \
     -keystore "$KEYSTORE" \
-    -alias visionpos \
+    -alias "$KEY_ALIAS" \
     -keyalg RSA \
     -keysize 2048 \
     -validity 10000 \
-    -storepass visionpos2026 \
-    -keypass visionpos2026 \
+    -storepass "$KS_PASS" \
+    -keypass "$KEY_PASS" \
     -dname "CN=VisionPOS Edge, OU=Retail Vision, O=Sinoro, L=Taipei, ST=TW, C=TW" >/dev/null 2>&1
 fi
 
@@ -93,9 +96,9 @@ rm -f "$LEGACY_APK"
 echo "[APK 6/6] 執行 APK Signature Scheme v1 + v2 + v3 全世代三重數位簽章並驗證..."
 "$BUILD_TOOLS/apksigner" sign \
   --ks "$KEYSTORE" \
-  --ks-key-alias visionpos \
-  --ks-pass pass:visionpos2026 \
-  --key-pass pass:visionpos2026 \
+  --ks-key-alias "$KEY_ALIAS" \
+  --ks-pass "pass:$KS_PASS" \
+  --key-pass "pass:$KEY_PASS" \
   --min-sdk-version 21 \
   --v1-signing-enabled true \
   --v2-signing-enabled true \

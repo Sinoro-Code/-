@@ -20,6 +20,8 @@
   var SWIPE_MIN_DX = 48; // Minimum horizontal swipe distance (px) to switch between 掃描 and 庫存
   var SWIPE_MAX_MS = 900; // Maximum swipe gesture duration (ms)
   var REG_PHOTO_SLOT_COUNT = 10; // 2x5 thumbnail grid slots (top 12345, bottom 678910)
+  var NEURAL_SCAN_INTERVAL_MS = 260;
+  var NEURAL_LOW_BATTERY_INTERVAL_MS = 400;
 
   // Clean dark SVG placeholder so broken image icons never render before first capture
   var EMPTY_THUMB_DATA_URI =
@@ -51,14 +53,20 @@
     lastBarcodeTime: 0,
     barcodeTickCounter: 0,
     lastVibratedProductId: null,
+    neuralInFlight: false,
+    lastNeuralRunMs: 0,
+    lastNeuralMatchRes: null,
+    lastNeuralMatchTime: 0,
 
-    // Registration Draft (9-slot photo grid: Top 123, Mid 456, Bot 789)
+    // Registration Draft (10-slot 2x5 photo grid)
     regDescriptors: [],
+    regNeuralDescriptors: [],
     regThumbnail: '',
-    regPhotoSlots: [null, null, null, null, null, null, null, null, null],
+    regPhotoSlots: [null, null, null, null, null, null, null, null, null, null],
     regSelectedSlot: -1,
     regManualCaptured: false,
     lastLiveRegPreviewTime: 0,
+    _localUpdatedAt: 0,
 
     // Webcam State
     mediaStream: null,
@@ -88,6 +96,7 @@
     lastMotionDelta: 0,
     connectedNodes: 1
   };
+  var neuralCcvdSnapshot = null;
 
   // Exact DOM Elements cache matching public/index.html
   var el = {};
@@ -178,17 +187,66 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
-  function renderInventoryCardsList() {
+  function sanitizeImageSrc(url, fallback) {
+    var fb = fallback !== undefined ? fallback : EMPTY_THUMB_DATA_URI;
+    if (!url || typeof url !== 'string') return fb;
+    var trimmed = url.trim();
+    if (!trimmed) return fb;
+    if (/^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml)(?:[;,])/i.test(trimmed)) {
+      return trimmed;
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
+      return trimmed;
+    }
+    if (trimmed.charAt(0) === '/' && trimmed.charAt(1) !== '/') {
+      return trimmed;
+    }
+    return fb;
+  }
+
+  var inventoryListDirty = true;
+  var lastInventoryRenderKey = '';
+  var hasRenderedInventoryOnce = false;
+
+  function renderInventoryCardsList(force) {
     var container = el['inventory-cards-list'];
     if (!container) return;
+    if (!force && state.activeTab !== 'register') {
+      inventoryListDirty = true;
+      return;
+    }
+
+    var keyParts = [];
+    for (var k = 0; k < state.products.length; k++) {
+      var kp = state.products[k];
+      if (!kp) continue;
+      keyParts.push(
+        [
+          kp.id || '',
+          kp.name || '',
+          kp.price || 0,
+          kp.stock || 0,
+          kp.unit || '',
+          kp.expiryDate || '',
+          kp.cost || 0,
+          (kp.thumbnail || '').length
+        ].join(':')
+      );
+    }
+    var nextKey = keyParts.join('|');
+    if (!force && hasRenderedInventoryOnce && !inventoryListDirty && lastInventoryRenderKey === nextKey) {
+      return;
+    }
+
     var htmlParts = [];
     for (var i = 0; i < state.products.length; i++) {
       var p = state.products[i];
       if (!p) continue;
-      var thumbSrc = p.thumbnail || EMPTY_THUMB_DATA_URI;
+      var thumbSrc = sanitizeImageSrc(p.thumbnail, EMPTY_THUMB_DATA_URI);
       var priceNum = Number(p.price) || 0;
       var stockNum = Number.isFinite(Number(p.stock)) ? Number(p.stock) : 0;
       var unitStr = p.unit || '件';
@@ -199,7 +257,7 @@
         '<div class="panel merchant-card inventory-item-card" data-product-id="' + escapeHtml(p.id) + '">' +
           '<div class="panel-body">' +
             '<div class="product-card-layout">' +
-              '<img class="product-card-thumb" src="' + escapeHtml(thumbSrc) + '" alt="商品縮圖" />' +
+              '<img class="product-card-thumb" loading="lazy" decoding="async" src="' + escapeHtml(thumbSrc) + '" alt="商品縮圖" />' +
               '<div class="product-card-details">' +
                 '<div class="product-card-row">' +
                   '<span class="product-card-label">品名</span>' +
@@ -228,10 +286,16 @@
       );
     }
     container.innerHTML = htmlParts.join('');
+    inventoryListDirty = false;
+    hasRenderedInventoryOnce = true;
+    lastInventoryRenderKey = nextKey;
   }
 
   function updateCatalogBadge() {
-    renderInventoryCardsList();
+    inventoryListDirty = true;
+    if (state.activeTab === 'register') {
+      renderInventoryCardsList();
+    }
   }
 
   // ==========================================================================
@@ -244,29 +308,95 @@
       if (typeof indexedDB === 'undefined') return Promise.resolve(null);
       dbPromise = new Promise(function (resolve) {
         try {
-          var req = indexedDB.open('vision_pos_idb_v1', 1);
+          var req = indexedDB.open('vision_pos_idb_v1', 2);
           req.onupgradeneeded = function (e) {
             var db = e.target.result;
             if (!db.objectStoreNames.contains('kv')) {
               db.createObjectStore('kv');
             }
+            if (!db.objectStoreNames.contains('products')) {
+              db.createObjectStore('products', { keyPath: 'id' });
+            }
+            if (!db.objectStoreNames.contains('media')) {
+              db.createObjectStore('media', { keyPath: 'productId' });
+            }
           };
           req.onsuccess = function () {
-            resolve(req.result);
+            var db = req.result;
+            if (db) {
+              db.onversionchange = function () {
+                try {
+                  db.close();
+                } catch (_) {}
+                dbPromise = null;
+              };
+            }
+            resolve(db);
           };
           req.onerror = function () {
+            dbPromise = null;
             resolve(null);
           };
         } catch (_) {
+          dbPromise = null;
           resolve(null);
         }
       });
       return dbPromise;
     }
+
+    function splitProductRecord(product) {
+      if (!product || typeof product !== 'object' || !product.id) {
+        return { meta: null, media: null, hasMediaArray: false };
+      }
+      var meta = {};
+      for (var k in product) {
+        if (Object.prototype.hasOwnProperty.call(product, k) && k !== 'photoFullSlots' && k.charAt(0) !== '_') {
+          meta[k] = product[k];
+        }
+      }
+      var hasMediaArray = Array.isArray(product.photoFullSlots);
+      var hasAnyMedia = false;
+      if (hasMediaArray) {
+        for (var i = 0; i < product.photoFullSlots.length; i++) {
+          if (product.photoFullSlots[i]) {
+            hasAnyMedia = true;
+            break;
+          }
+        }
+      }
+      var media = hasAnyMedia
+        ? {
+            productId: String(meta.id),
+            photoFullSlots: product.photoFullSlots.slice(),
+            updatedAt: Number(meta.updatedAt) || Date.now()
+          }
+        : null;
+      return { meta: meta, media: media, hasMediaArray: hasMediaArray };
+    }
+
+    function bindWriteTx(tx, resolve, successVal) {
+      var settled = false;
+      function done(val) {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      }
+      tx.oncomplete = function () {
+        done(successVal);
+      };
+      tx.onerror = function () {
+        done(false);
+      };
+      tx.onabort = function () {
+        done(false);
+      };
+    }
+
     return {
       get: function (key) {
         return openDB().then(function (db) {
-          if (!db) return null;
+          if (!db || !db.objectStoreNames.contains('kv')) return null;
           return new Promise(function (resolve) {
             try {
               var tx = db.transaction('kv', 'readonly');
@@ -285,11 +415,147 @@
       },
       set: function (key, val) {
         return openDB().then(function (db) {
-          if (!db) return;
-          try {
-            var tx = db.transaction('kv', 'readwrite');
-            tx.objectStore('kv').put(val, key);
-          } catch (_) {}
+          if (!db || !db.objectStoreNames.contains('kv')) return false;
+          return new Promise(function (resolve) {
+            try {
+              var tx = db.transaction('kv', 'readwrite');
+              bindWriteTx(tx, resolve, true);
+              tx.objectStore('kv').put(val, key);
+            } catch (_) {
+              resolve(false);
+            }
+          });
+        });
+      },
+      getAllProducts: function () {
+        return openDB().then(function (db) {
+          if (!db || !db.objectStoreNames.contains('products')) return [];
+          return new Promise(function (resolve) {
+            try {
+              var tx = db.transaction('products', 'readonly');
+              var store = tx.objectStore('products');
+              var list = [];
+              var req = store.openCursor();
+              req.onsuccess = function (e) {
+                var cursor = e.target.result;
+                if (cursor) {
+                  if (cursor.value) list.push(cursor.value);
+                  cursor.continue();
+                } else {
+                  list.sort(function (a, b) {
+                    var ta = Number((a && (a.updatedAt || a.createdAt)) || 0);
+                    var tb = Number((b && (b.updatedAt || b.createdAt)) || 0);
+                    return tb - ta;
+                  });
+                  resolve(list);
+                }
+              };
+              req.onerror = function () {
+                resolve([]);
+              };
+            } catch (_) {
+              resolve([]);
+            }
+          });
+        });
+      },
+      putProduct: function (product, updatedAtTs) {
+        var split = splitProductRecord(product);
+        if (!split.meta) return Promise.resolve(false);
+        return openDB().then(function (db) {
+          if (!db || !db.objectStoreNames.contains('products')) return false;
+          return new Promise(function (resolve) {
+            try {
+              var tx = db.transaction(['products', 'media', 'kv'], 'readwrite');
+              bindWriteTx(tx, resolve, true);
+              tx.objectStore('products').put(split.meta);
+              if (split.media) {
+                tx.objectStore('media').put(split.media);
+              } else if (split.hasMediaArray) {
+                tx.objectStore('media').delete(split.meta.id);
+              }
+              tx.objectStore('kv').put(
+                { updatedAt: Number(updatedAtTs) || Date.now(), schemaVersion: 2 },
+                'meta'
+              );
+            } catch (_) {
+              resolve(false);
+            }
+          });
+        });
+      },
+      deleteProduct: function (productId, updatedAtTs) {
+        if (!productId) return Promise.resolve(false);
+        return openDB().then(function (db) {
+          if (!db || !db.objectStoreNames.contains('products')) return false;
+          return new Promise(function (resolve) {
+            try {
+              var tx = db.transaction(['products', 'media', 'kv'], 'readwrite');
+              bindWriteTx(tx, resolve, true);
+              tx.objectStore('products').delete(productId);
+              tx.objectStore('media').delete(productId);
+              tx.objectStore('kv').put(
+                { updatedAt: Number(updatedAtTs) || Date.now(), schemaVersion: 2 },
+                'meta'
+              );
+            } catch (_) {
+              resolve(false);
+            }
+          });
+        });
+      },
+      putAllProducts: function (list, replaceAll, updatedAtTs) {
+        var items = Array.isArray(list) ? list : [];
+        return openDB().then(function (db) {
+          if (!db || !db.objectStoreNames.contains('products')) return false;
+          return new Promise(function (resolve) {
+            try {
+              var tx = db.transaction(['products', 'media', 'kv'], 'readwrite');
+              bindWriteTx(tx, resolve, true);
+              var productsStore = tx.objectStore('products');
+              var mediaStore = tx.objectStore('media');
+              if (replaceAll) {
+                productsStore.clear();
+                if (items.length === 0) {
+                  mediaStore.clear();
+                }
+              }
+              for (var i = 0; i < items.length; i++) {
+                var split = splitProductRecord(items[i]);
+                if (!split.meta) continue;
+                productsStore.put(split.meta);
+                if (split.media) {
+                  mediaStore.put(split.media);
+                }
+              }
+              tx.objectStore('kv').put(
+                { updatedAt: Number(updatedAtTs) || Date.now(), schemaVersion: 2 },
+                'meta'
+              );
+            } catch (_) {
+              resolve(false);
+            }
+          });
+        });
+      },
+      getProductMedia: function (productId) {
+        if (!productId) return Promise.resolve(null);
+        return openDB().then(function (db) {
+          if (!db || !db.objectStoreNames.contains('media')) return null;
+          return new Promise(function (resolve) {
+            try {
+              var tx = db.transaction('media', 'readonly');
+              var req = tx.objectStore('media').get(productId);
+              req.onsuccess = function () {
+                resolve(req.result || null);
+              };
+              req.onerror = function () {
+                resolve(null);
+              };
+            } catch (_) {
+              resolve(null);
+            }
+          });
         });
       }
     };
@@ -301,10 +567,28 @@
       broadcastChannel = new BroadcastChannel('vision_pos_edge_sync');
       broadcastChannel.onmessage = function (ev) {
         if (ev.data && ev.data.type === 'state_updated') {
-          loadFromLocalStorage();
-          updateCatalogBadge();
-          invalidateRecognitionUICache();
-          scheduleRecognition(true);
+          Promise.all([IDBStore.get('meta'), IDBStore.getAllProducts()])
+            .then(function (pair) {
+              var idbMeta = pair[0];
+              var idbProds = pair[1];
+              if (idbMeta && idbMeta.schemaVersion >= 2) {
+                state.products = (Array.isArray(idbProds) ? idbProds : []).filter(isMerchantProduct);
+                state._localUpdatedAt = Number(idbMeta.updatedAt) || Date.now();
+              } else {
+                loadFromLocalStorage();
+              }
+              normalizeLoadedProducts(true);
+              updateCatalogBadge();
+              invalidateRecognitionUICache();
+              scheduleRecognition(true);
+            })
+            .catch(function () {
+              loadFromLocalStorage();
+              normalizeLoadedProducts(true);
+              updateCatalogBadge();
+              invalidateRecognitionUICache();
+              scheduleRecognition(true);
+            });
         }
       };
     }
@@ -322,19 +606,82 @@
     }
   }
 
+  function stripOutboxPayload(payload, stripFullMedia) {
+    if (!payload || typeof payload !== 'object') return payload;
+    var copy = {};
+    for (var k in payload) {
+      if (!Object.prototype.hasOwnProperty.call(payload, k)) continue;
+      if (k.charAt(0) === '_') continue;
+      if (stripFullMedia && k === 'photoFullSlots') continue;
+      copy[k] = payload[k];
+    }
+    return copy;
+  }
+
   function saveOutboxQueue(list) {
+    var trimmed = Array.isArray(list) ? list.slice(-150) : [];
+    IDBStore.set('outbox', trimmed);
+    if (trimmed.length === 0) {
+      try {
+        if (typeof localStorage.removeItem === 'function') {
+          localStorage.removeItem(OUTBOX_STORAGE_KEY);
+        } else {
+          localStorage.setItem(OUTBOX_STORAGE_KEY, '[]');
+        }
+      } catch (_) {
+        try {
+          localStorage.setItem(OUTBOX_STORAGE_KEY, '[]');
+        } catch (_e2) {}
+      }
+      return;
+    }
     try {
-      localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(list.slice(-150)));
-    } catch (_) {}
+      localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(trimmed));
+    } catch (_) {
+      try {
+        var compactQueue = trimmed.map(function (item) {
+          if (!item || typeof item !== 'object') return item;
+          var compactItem = {};
+          for (var k in item) {
+            if (Object.prototype.hasOwnProperty.call(item, k)) {
+              compactItem[k] = k === 'payload' ? stripOutboxPayload(item.payload, true) : item[k];
+            }
+          }
+          return compactItem;
+        });
+        localStorage.setItem(OUTBOX_STORAGE_KEY, JSON.stringify(compactQueue));
+      } catch (_e3) {}
+    }
   }
 
   function enqueueOutbox(op) {
+    if (!op || typeof op !== 'object') return;
     var list = getOutboxQueue();
     var copy = {};
     for (var k in op) {
-      if (Object.prototype.hasOwnProperty.call(op, k)) copy[k] = op[k];
+      if (Object.prototype.hasOwnProperty.call(op, k)) {
+        copy[k] = k === 'payload' ? stripOutboxPayload(op.payload, false) : op[k];
+      }
     }
     copy.queuedAt = Date.now();
+    var targetId = copy.id || (copy.payload && copy.payload.id) || '';
+    if (targetId) {
+      list = list.filter(function (prev) {
+        if (!prev) return false;
+        var prevId = prev.id || (prev.payload && prev.payload.id) || '';
+        if (prevId !== targetId) return true;
+        if (copy.type === 'delete_product') {
+          return prev.type !== 'upsert_product' && prev.type !== 'patch_product' && prev.type !== 'delete_product';
+        }
+        if (copy.type === 'upsert_product') {
+          return prev.type !== 'upsert_product' && prev.type !== 'patch_product';
+        }
+        if (copy.type === 'patch_product') {
+          return prev.type !== 'patch_product';
+        }
+        return true;
+      });
+    }
     list.push(copy);
     saveOutboxQueue(list);
   }
@@ -342,11 +689,17 @@
   var isFlushingOutbox = false;
   async function flushOutboxToServer() {
     if (isFlushingOutbox) return;
-    var queue = getOutboxQueue();
-    if (queue.length === 0) return;
     isFlushingOutbox = true;
-    var remaining = [];
     try {
+      var queue = getOutboxQueue();
+      if (queue.length === 0) {
+        var idbQueue = await IDBStore.get('outbox');
+        if (Array.isArray(idbQueue) && idbQueue.length > 0) {
+          queue = idbQueue;
+        }
+      }
+      if (queue.length === 0) return;
+      var remaining = [];
       for (var i = 0; i < queue.length; i++) {
         var item = queue[i];
         try {
@@ -380,15 +733,62 @@
     }
   }
 
-  function saveToLocalStorage() {
-    var snapshot = {
-      products: state.products,
-      updatedAt: Date.now()
-    };
+  function stripVolatileProductKeys(p) {
+    if (!p || typeof p !== 'object') return p;
+    var copy = {};
+    for (var k in p) {
+      if (Object.prototype.hasOwnProperty.call(p, k) && k !== 'photoFullSlots' && k.charAt(0) !== '_') {
+        copy[k] = p[k];
+      }
+    }
+    return copy;
+  }
+
+  function writeCompactLocalMirror(nowTs) {
+    var ts = Number(nowTs) || Date.now();
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-    } catch (_) {}
-    IDBStore.set('store', snapshot);
+      var compactProducts = state.products.map(stripVolatileProductKeys);
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          products: compactProducts,
+          updatedAt: ts
+        })
+      );
+    } catch (_) {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            updatedAt: ts,
+            storageEngine: 'idb_v2',
+            count: state.products.length
+          })
+        );
+      } catch (_e2) {}
+    }
+  }
+
+  function saveToLocalStorage(changedProduct) {
+    var nowTs = Date.now();
+    state._localUpdatedAt = nowTs;
+    if (changedProduct && changedProduct.id) {
+      IDBStore.putProduct(changedProduct, nowTs);
+    } else {
+      IDBStore.putAllProducts(state.products, true, nowTs);
+    }
+    writeCompactLocalMirror(nowTs);
+  }
+
+  function persistDeleteProduct(productId) {
+    var nowTs = Date.now();
+    state._localUpdatedAt = nowTs;
+    if (productId) {
+      IDBStore.deleteProduct(productId, nowTs);
+    } else {
+      IDBStore.putAllProducts(state.products, true, nowTs);
+    }
+    writeCompactLocalMirror(nowTs);
   }
 
   function loadFromLocalStorage() {
@@ -396,6 +796,9 @@
       var raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return false;
       var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.updatedAt !== undefined) {
+        state._localUpdatedAt = Number(parsed.updatedAt) || 0;
+      }
       if (parsed && Array.isArray(parsed.products)) {
         state.products = parsed.products
           .filter(isMerchantProduct)
@@ -409,10 +812,30 @@
     return false;
   }
 
-  function normalizeLoadedProducts() {
+  function normalizeLoadedProducts(skipPersist) {
     var changed = false;
     state.products = state.products.filter(isMerchantProduct);
     state.products.forEach(function (p) {
+      if (
+        Object.prototype.propertyIsEnumerable.call(p, '_f32Neural') ||
+        Object.prototype.propertyIsEnumerable.call(p, '_f32NeuralLen') ||
+        Object.prototype.propertyIsEnumerable.call(p, '_f32NeuralSource')
+      ) {
+        delete p._f32Neural;
+        delete p._f32NeuralLen;
+        delete p._f32NeuralSource;
+        changed = true;
+      }
+      if (
+        Object.prototype.propertyIsEnumerable.call(p, '_f32Descs') ||
+        Object.prototype.propertyIsEnumerable.call(p, '_centroid')
+      ) {
+        delete p._f32Descs;
+        delete p._centroid;
+        delete p._f32Source;
+        delete p._f32Len;
+        changed = true;
+      }
       if (Array.isArray(p.descriptors) && p.descriptors.length > 0) {
         if (typeof p.descriptors[0] !== 'string') {
           p.descriptors = VisionEngine.deduplicateDescriptors(p.descriptors, 16);
@@ -420,6 +843,13 @@
           changed = true;
         }
         VisionEngine.ensureProductCache(p);
+      }
+      if (
+        Array.isArray(p.neuralDescriptors) &&
+        p.neuralDescriptors.length > 0 &&
+        typeof VisionEngine.ensureProductNeuralCache === 'function'
+      ) {
+        VisionEngine.ensureProductNeuralCache(p);
       }
       if (p.thumbnail && p.thumbnail.length > 14000) {
         VisionEngine.extractDescriptorsFromThumbnail(p.thumbnail, function (newDescs, thumb128) {
@@ -429,12 +859,12 @@
               p.descriptors = newDescs;
               VisionEngine.ensureProductCache(p);
             }
-            saveToLocalStorage();
+            saveToLocalStorage(p);
           }
         });
       }
     });
-    if (changed) {
+    if (changed && !skipPersist) {
       saveToLocalStorage();
     }
     updateCatalogBadge();
@@ -464,11 +894,51 @@
 
   async function initDataStore() {
     var hasLocal = loadFromLocalStorage();
-    if (!hasLocal) {
-      var idbSnap = await IDBStore.get('store');
-      if (idbSnap && Array.isArray(idbSnap.products)) {
-        state.products = idbSnap.products.filter(isMerchantProduct);
+    var localUpdatedAt = state._localUpdatedAt || 0;
+    var idbMeta = await IDBStore.get('meta');
+    var hasV2Schema = !!(idbMeta && idbMeta.schemaVersion >= 2);
+
+    if (hasV2Schema) {
+      var idbUpdatedAt = Number(idbMeta.updatedAt) || 0;
+      if (hasLocal && localUpdatedAt > idbUpdatedAt) {
+        await IDBStore.putAllProducts(state.products, true, localUpdatedAt);
+        state._localUpdatedAt = localUpdatedAt;
+      } else {
+        var idbProducts = await IDBStore.getAllProducts();
+        state.products = idbProducts
+          .filter(isMerchantProduct)
+          .map(function (p, idx) {
+            if (!p.id) p.id = 'prd-repaired-' + idx + '-' + Date.now().toString(36);
+            return p;
+          });
+        state._localUpdatedAt = idbUpdatedAt;
         hasLocal = true;
+      }
+    } else {
+      var legacySnap = await IDBStore.get('store');
+      var legacyUpdatedAt = legacySnap ? Number(legacySnap.updatedAt) || 0 : 0;
+      if (legacySnap && Array.isArray(legacySnap.products) && (!hasLocal || legacyUpdatedAt >= localUpdatedAt)) {
+        state.products = legacySnap.products
+          .filter(isMerchantProduct)
+          .map(function (p, idx) {
+            if (!p.id) p.id = 'prd-repaired-' + idx + '-' + Date.now().toString(36);
+            return p;
+          });
+        state._localUpdatedAt = legacyUpdatedAt;
+        hasLocal = true;
+      }
+      var migrationTs = state._localUpdatedAt || Date.now();
+      var migratedOk = false;
+      if (state.products.length > 0 || (legacySnap && Array.isArray(legacySnap.products))) {
+        migratedOk = await IDBStore.putAllProducts(state.products, true, migrationTs);
+        if (migratedOk) {
+          state.products.forEach(function (p) {
+            if (p && p.photoFullSlots) delete p.photoFullSlots;
+          });
+          writeCompactLocalMirror(migrationTs);
+        }
+      } else {
+        await IDBStore.set('meta', { updatedAt: 0, schemaVersion: 2 });
       }
     }
     normalizeLoadedProducts();
@@ -506,12 +976,37 @@
     });
   }
 
+  var activeEventSource = null;
+  var sseReconnectTimer = null;
+  var sseBackoffMs = 2000;
+
+  function closeActiveSSE() {
+    if (sseReconnectTimer) {
+      clearTimeout(sseReconnectTimer);
+      sseReconnectTimer = null;
+    }
+    if (activeEventSource) {
+      try {
+        activeEventSource.close();
+      } catch (_) {}
+      activeEventSource = null;
+    }
+  }
+
   function connectSSE() {
+    closeActiveSSE();
+    if (typeof EventSource === 'undefined') return;
     try {
       var devType = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'Merchant-Mobile' : 'Merchant-Terminal';
       var es = new EventSource('/api/events?deviceType=' + encodeURIComponent(devType));
+      activeEventSource = es;
+
+      es.onopen = function () {
+        sseBackoffMs = 2000;
+      };
 
       es.addEventListener('init', async function (e) {
+        sseBackoffMs = 2000;
         await flushOutboxToServer();
         var msg = JSON.parse(e.data);
         var payload = msg.payload || {};
@@ -529,6 +1024,9 @@
         var prod = msg.payload && msg.payload.product;
         if (!isMerchantProduct(prod)) return;
         VisionEngine.ensureProductCache(prod);
+        if (Array.isArray(prod.neuralDescriptors) && prod.neuralDescriptors.length > 0 && typeof VisionEngine.ensureProductNeuralCache === 'function') {
+          VisionEngine.ensureProductNeuralCache(prod);
+        }
         var idx = state.products.findIndex(function (p) {
           return p.id === prod.id;
         });
@@ -538,7 +1036,7 @@
           state.products.unshift(prod);
         }
         updateCatalogBadge();
-        saveToLocalStorage();
+        saveToLocalStorage(prod);
         invalidateRecognitionUICache();
         scheduleRecognition(true);
       });
@@ -554,7 +1052,7 @@
           state.currentMatch = null;
         }
         updateCatalogBadge();
-        saveToLocalStorage();
+        persistDeleteProduct(delId);
         invalidateRecognitionUICache();
         scheduleRecognition(true);
       });
@@ -570,11 +1068,30 @@
           scheduleRecognition(true);
         }
       });
-    } catch (_) {}
+
+      es.onerror = function () {
+        if (activeEventSource !== es) return;
+        try {
+          es.close();
+        } catch (_) {}
+        activeEventSource = null;
+        if (document.hidden || sseReconnectTimer) return;
+        var waitMs = sseBackoffMs;
+        sseBackoffMs = Math.min(30000, Math.round(sseBackoffMs * 1.8));
+        sseReconnectTimer = setTimeout(function () {
+          sseReconnectTimer = null;
+          if (!document.hidden) {
+            connectSSE();
+          }
+        }, waitMs);
+      };
+    } catch (_) {
+      activeEventSource = null;
+    }
   }
 
-  function notifyPeers() {
-    saveToLocalStorage();
+  function notifyPeers(changedProduct) {
+    saveToLocalStorage(changedProduct);
     updateCatalogBadge();
     if (broadcastChannel) {
       try {
@@ -615,12 +1132,22 @@
     }
   }
 
+  var webcamStartSeq = 0;
+
+  function stopStreamTracks(s) {
+    if (!s || typeof s.getTracks !== 'function') return;
+    try {
+      s.getTracks().forEach(function (t) {
+        if (t && typeof t.stop === 'function') t.stop();
+      });
+    } catch (_) {}
+  }
+
   function stopWebcamStream() {
+    webcamStartSeq++;
     cancelVideoFrameSync();
     if (state.mediaStream) {
-      state.mediaStream.getTracks().forEach(function (t) {
-        t.stop();
-      });
+      stopStreamTracks(state.mediaStream);
       state.mediaStream = null;
     }
     if (el['camera-video']) {
@@ -635,8 +1162,10 @@
   async function startWebcamStream(isSilentOrAuto) {
     stopWebcamStream();
     clearBgCameraReleaseTimer();
+    var mySeq = ++webcamStartSeq;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (mySeq !== webcamStartSeq) return;
       state.sourceMode = 'standby';
       renderStageCanvasFrame();
       updateHudCameraStatus();
@@ -660,18 +1189,23 @@
       videoConstraints.facingMode = { ideal: state.facingMode };
     }
 
+    var stream = null;
     try {
-      var stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           video: videoConstraints,
           audio: false
         });
       } catch (_) {
+        if (mySeq !== webcamStartSeq) return;
         stream = await navigator.mediaDevices.getUserMedia({
           video: true,
           audio: false
         });
+      }
+      if (mySeq !== webcamStartSeq) {
+        stopStreamTracks(stream);
+        return;
       }
 
       // Multi-Lens Android Flagship Guard (Samsung, Xiaomi, OPPO, vivo, Pixel, Sony):
@@ -684,6 +1218,10 @@
           var looksAuxiliary = /ultra|wide-angle|0\.5|0\.6|macro|tele|depth|tof|mono/i.test(label0);
           if (looksAuxiliary || (!caps0.torch && /camera2\s+[2-9]/i.test(label0))) {
             var allDevs = await navigator.mediaDevices.enumerateDevices();
+            if (mySeq !== webcamStartSeq) {
+              stopStreamTracks(stream);
+              return;
+            }
             var backCams = allDevs.filter(function (d) {
               return (
                 d.kind === 'videoinput' &&
@@ -707,13 +1245,21 @@
                 },
                 audio: false
               });
-              stream.getTracks().forEach(function (t) {
-                t.stop();
-              });
+              if (mySeq !== webcamStartSeq) {
+                stopStreamTracks(betterStream);
+                stopStreamTracks(stream);
+                return;
+              }
+              stopStreamTracks(stream);
               stream = betterStream;
             }
           }
         } catch (_) {}
+      }
+
+      if (mySeq !== webcamStartSeq) {
+        stopStreamTracks(stream);
+        return;
       }
 
       // Enable Continuous Autofocus / Exposure / White-Balance on Android Camera2 WebRTC tracks
@@ -754,6 +1300,13 @@
         video.classList.toggle('mirrored', state.facingMode === 'user');
         video.classList.remove('hidden');
         await video.play();
+        if (mySeq !== webcamStartSeq) {
+          stopStreamTracks(stream);
+          if (state.mediaStream === stream) {
+            state.mediaStream = null;
+          }
+          return;
+        }
       }
       syncRegCameraVideo();
       if (el['stage-canvas']) el['stage-canvas'].classList.add('hidden');
@@ -765,6 +1318,9 @@
         showToast('✅ 已啟動即時辨識');
       }
     } catch (_) {
+      stopStreamTracks(stream);
+      if (mySeq !== webcamStartSeq) return;
+      state.mediaStream = null;
       state.sourceMode = 'standby';
       state.hasEvaluatedFrame = false;
       state.pendingHysteresis = false;
@@ -828,6 +1384,16 @@
 
   function getActiveVideoSourceElement() {
     if (
+      state.activeTab === 'form' &&
+      state.sourceMode === 'webcam' &&
+      state.mediaStream &&
+      el['reg-camera-video'] &&
+      el['reg-camera-video'].readyState >= 2 &&
+      el['reg-camera-video'].videoWidth > 0
+    ) {
+      return el['reg-camera-video'];
+    }
+    if (
       state.sourceMode === 'webcam' &&
       state.mediaStream &&
       el['camera-video'] &&
@@ -840,18 +1406,25 @@
   }
 
   function hasValidOpticalSource() {
+    var camEl =
+      state.activeTab === 'form' &&
+      el['reg-camera-video'] &&
+      el['reg-camera-video'].readyState >= 2 &&
+      el['reg-camera-video'].videoWidth > 0
+        ? el['reg-camera-video']
+        : el['camera-video'];
     return Boolean(
       state.sourceMode === 'webcam' &&
       state.mediaStream &&
-      el['camera-video'] &&
-      el['camera-video'].readyState >= 2 &&
-      el['camera-video'].videoWidth > 0
+      camEl &&
+      camEl.readyState >= 2 &&
+      camEl.videoWidth > 0
     );
   }
 
   // Exact 1:1 square object-fit:cover ROI mapping aligned with square viewport & thumbnails
   function getRoiRect(sourceElem) {
-    if (sourceElem === el['camera-video']) {
+    if (sourceElem === el['camera-video'] || sourceElem === el['reg-camera-video']) {
       var vw = sourceElem.videoWidth || 640;
       var vh = sourceElem.videoHeight || 480;
       var visSide = Math.min(vw, vh);
@@ -902,7 +1475,7 @@
   }
 
   function isContinuousSourceActive() {
-    if (document.hidden) return false;
+    if (document.hidden || state.activeTab !== 'scan') return false;
     return state.sourceMode === 'webcam' && Boolean(state.mediaStream);
   }
 
@@ -1000,6 +1573,12 @@
   }
 
   function scheduleRecognition(forceImmediate) {
+    if (state.activeTab !== 'scan') {
+      cancelScheduledRecognition();
+      updateHudCameraStatus();
+      return;
+    }
+
     if (forceImmediate) {
       state.forceNextEval = true;
       wakeFromEcoSleep();
@@ -1045,7 +1624,8 @@
     scanTimerId = null;
     videoFrameCallbackId = null;
 
-    if (document.hidden) {
+    if (document.hidden || state.activeTab !== 'scan') {
+      cancelScheduledRecognition();
       updateHudCameraStatus();
       return;
     }
@@ -1065,6 +1645,8 @@
       state.hasEvaluatedFrame = false;
       state.pendingHysteresis = false;
       state.isActivelyMoving = false;
+      state.lastNeuralMatchRes = null;
+      state.lastNeuralMatchTime = 0;
       updateHudCameraStatus();
       updateRecognitionUI({
         matched: false,
@@ -1094,7 +1676,9 @@
         continuous &&
         !state.isActivelyMoving &&
         !state.pendingHysteresis,
-      staticThreshold: STATIC_MOTION_DELTA
+      staticThreshold: STATIC_MOTION_DELTA,
+      skipIfBlankOrBlurry: !forceEval && continuous,
+      minTextureEnergy: 3.0
     });
     state.lastMotionDelta = sig.motionDelta;
 
@@ -1129,92 +1713,183 @@
       wakeFromEcoSleep();
     }
 
-    // Live Registration Preview on Registration Form Modal when webcam is active and not manually locked
-    var activeTag = document.activeElement ? document.activeElement.tagName : '';
-    if (
-      state.activeTab === 'form' &&
-      el['viewport-section'] &&
-      !el['viewport-section'].classList.contains('hidden') &&
-      state.sourceMode === 'webcam' &&
-      !state.regManualCaptured &&
-      activeTag !== 'INPUT' &&
-      activeTag !== 'TEXTAREA' &&
-      activeTag !== 'SELECT'
-    ) {
-      var nowMs = Date.now();
-      if (!state.lastLiveRegPreviewTime || nowMs - state.lastLiveRegPreviewTime > 550) {
-        state.lastLiveRegPreviewTime = nowMs;
-        var regSig = VisionEngine.captureFrameSignature(sourceElem, roiRect, true);
-        state.regDescriptors = regSig.augmentedDescriptors || [regSig.descriptor];
-        state.regThumbnail = regSig.thumbnail;
-        if (el['reg-preview-img'] && state.regThumbnail) {
-          el['reg-preview-img'].src = state.regThumbnail;
-        }
-        if (el['reg-sample-count']) {
-          el['reg-sample-count'].textContent = '樣本: ' + state.regDescriptors.length + ' 組';
-        }
-        if (el['reg-descriptor-status']) {
-          el['reg-descriptor-status'].textContent = '即時取景特徵就緒';
-        }
-      }
-    }
-
-    // Parallel Non-Blocking Hardware BarcodeDetector Probe (ONLY when at least one product has a barcode)
-    var hasAnyBarcodeProduct = false;
-    for (var bp = 0; bp < state.products.length; bp++) {
-      if (state.products[bp] && state.products[bp].barcode) {
-        hasAnyBarcodeProduct = true;
-        break;
-      }
-    }
-    if (hasAnyBarcodeProduct && state.sourceMode === 'webcam' && typeof VisionEngine.detectBarcode === 'function') {
-      state.barcodeTickCounter = (state.barcodeTickCounter + 1) & 3;
-      if (state.barcodeTickCounter === 0) {
-        VisionEngine.detectBarcode(sourceElem).then(function (codeObj) {
-          if (codeObj && codeObj.rawValue) {
-            var isNewBarcode = state.lastDetectedBarcode !== codeObj.rawValue;
-            state.lastDetectedBarcode = codeObj.rawValue;
-            state.lastBarcodeTime = Date.now();
-            if (isNewBarcode) {
-              scheduleRecognition(true);
-            }
-          }
-        });
-      }
-    }
-
-    var freshBarcode =
-      hasAnyBarcodeProduct && state.lastDetectedBarcode && Date.now() - state.lastBarcodeTime < 1500
-        ? state.lastDetectedBarcode
-        : '';
-
+    var freshBarcode = '';
     var rawMatchRes = null;
-    if (
-      !freshBarcode &&
-      typeof VisionEngine.isNeuralReady === 'function' &&
-      VisionEngine.isNeuralReady() &&
-      typeof VisionEngine.extractNeuralEmbedding === 'function' &&
-      typeof VisionEngine.matchNeuralProducts === 'function'
-    ) {
-      var liveNeuralVec = VisionEngine.extractNeuralEmbedding(sourceElem, roiRect, false);
-      if (liveNeuralVec) {
-        rawMatchRes = VisionEngine.matchNeuralProducts(liveNeuralVec, state.products, 0.58, sig.descriptor);
+
+    if (sig.isBlankOrBlurry) {
+      state.lastNeuralMatchRes = null;
+      state.lastNeuralMatchTime = 0;
+      rawMatchRes = {
+        matched: false,
+        exactBarcode: false,
+        product: null,
+        bestCandidate: null,
+        similarity: 0,
+        margin: 0,
+        topCandidates: []
+      };
+    } else {
+      // Parallel Non-Blocking Hardware BarcodeDetector Probe (ONLY when at least one product has a barcode)
+      var hasAnyBarcodeProduct = false;
+      for (var bp = 0; bp < state.products.length; bp++) {
+        if (state.products[bp] && state.products[bp].barcode) {
+          hasAnyBarcodeProduct = true;
+          break;
+        }
+      }
+      if (hasAnyBarcodeProduct && state.sourceMode === 'webcam' && typeof VisionEngine.detectBarcode === 'function') {
+        state.barcodeTickCounter = (state.barcodeTickCounter + 1) & 3;
+        if (state.barcodeTickCounter === 0) {
+          VisionEngine.detectBarcode(sourceElem).then(function (codeObj) {
+            if (codeObj && codeObj.rawValue) {
+              var isNewBarcode = state.lastDetectedBarcode !== codeObj.rawValue;
+              state.lastDetectedBarcode = codeObj.rawValue;
+              state.lastBarcodeTime = Date.now();
+              if (isNewBarcode) {
+                scheduleRecognition(true);
+              }
+            }
+          });
+        }
+      }
+
+      freshBarcode =
+        hasAnyBarcodeProduct && state.lastDetectedBarcode && Date.now() - state.lastBarcodeTime < 1500
+          ? state.lastDetectedBarcode
+          : '';
+
+      if (
+        !freshBarcode &&
+        typeof VisionEngine.isNeuralReady === 'function' &&
+        VisionEngine.isNeuralReady() &&
+        typeof VisionEngine.extractNeuralEmbeddingAsync === 'function' &&
+        typeof VisionEngine.matchNeuralProducts === 'function'
+      ) {
+        var hasAnyNeuralProduct = false;
+        var nonNeuralProducts = [];
+        for (var np = 0; np < state.products.length; np++) {
+          var candP = state.products[np];
+          if (!candP) continue;
+          if (candP.virtualPresetId && !candP.isCameraRegistered) continue;
+          var nCached =
+            typeof VisionEngine.ensureProductNeuralCache === 'function'
+              ? VisionEngine.ensureProductNeuralCache(candP)
+              : null;
+          if (nCached && nCached.length > 0) {
+            hasAnyNeuralProduct = true;
+          } else {
+            nonNeuralProducts.push(candP);
+          }
+        }
+
+        if (hasAnyNeuralProduct) {
+          var nowTickMs = Date.now();
+          var neuralInterval = state.lowBatteryMode ? NEURAL_LOW_BATTERY_INTERVAL_MS : NEURAL_SCAN_INTERVAL_MS;
+          var shouldLaunchNeural =
+            !state.neuralInFlight &&
+            (forceEval || !state.lastNeuralRunMs || nowTickMs - state.lastNeuralRunMs >= neuralInterval);
+
+          if (shouldLaunchNeural) {
+            state.neuralInFlight = true;
+            state.lastNeuralRunMs = nowTickMs;
+            if (sig.descriptor) {
+              if (!neuralCcvdSnapshot || neuralCcvdSnapshot.length !== sig.descriptor.length) {
+                neuralCcvdSnapshot = new Float32Array(sig.descriptor.length);
+              }
+              neuralCcvdSnapshot.set(sig.descriptor);
+            } else {
+              neuralCcvdSnapshot = null;
+            }
+            var ccvdSnapCopy = neuralCcvdSnapshot;
+            var nonNeuralCopy = nonNeuralProducts;
+            var sourceModeSnap = state.sourceMode === 'photo' ? 'photo' : 'webcam';
+            var neuralT0 = t0;
+
+            VisionEngine.extractNeuralEmbeddingAsync(sourceElem, roiRect, false)
+              .then(function (liveNeuralVec) {
+                if (document.hidden || state.activeTab !== 'scan') {
+                  return;
+                }
+                var asyncMatchRes = null;
+                if (liveNeuralVec) {
+                  var neuralRes = VisionEngine.matchNeuralProducts(
+                    liveNeuralVec,
+                    state.products,
+                    0.58,
+                    ccvdSnapCopy
+                  );
+                  if (neuralRes && neuralRes.matched) {
+                    asyncMatchRes = neuralRes;
+                  } else if (neuralRes && neuralRes.skippedCount > 0 && nonNeuralCopy.length > 0) {
+                    var fallbackRes = VisionEngine.matchProducts(
+                      ccvdSnapCopy,
+                      nonNeuralCopy,
+                      state.threshold,
+                      null,
+                      {
+                        sourceMode: sourceModeSnap,
+                        virtualPresetId: null,
+                        detectedBarcode: ''
+                      }
+                    );
+                    asyncMatchRes = fallbackRes && fallbackRes.matched ? fallbackRes : neuralRes;
+                  } else if (neuralRes) {
+                    asyncMatchRes = neuralRes;
+                  }
+                }
+                if (!asyncMatchRes) {
+                  asyncMatchRes = VisionEngine.matchProducts(
+                    ccvdSnapCopy,
+                    state.products,
+                    state.threshold,
+                    null,
+                    {
+                      sourceMode: sourceModeSnap,
+                      virtualPresetId: null,
+                      detectedBarcode: ''
+                    }
+                  );
+                }
+                state.lastNeuralMatchRes = asyncMatchRes;
+                state.lastNeuralMatchTime = Date.now();
+                applyRecognitionResult(asyncMatchRes, '', performance.now() - neuralT0, ccvdSnapCopy);
+              })
+              .catch(function () {})
+              .then(function () {
+                state.neuralInFlight = false;
+              });
+
+            scheduleRecognition(false);
+            return;
+          }
+
+          if (state.lastNeuralMatchRes && nowTickMs - (state.lastNeuralMatchTime || 0) < 1200) {
+            rawMatchRes = state.lastNeuralMatchRes;
+          }
+        }
+      }
+
+      if (!rawMatchRes) {
+        rawMatchRes = VisionEngine.matchProducts(
+          sig.descriptor,
+          state.products,
+          state.threshold,
+          sig.queryDescriptors,
+          {
+            sourceMode: state.sourceMode === 'photo' ? 'photo' : 'webcam',
+            virtualPresetId: null,
+            detectedBarcode: freshBarcode
+          }
+        );
       }
     }
-    if (!rawMatchRes) {
-      rawMatchRes = VisionEngine.matchProducts(
-        sig.descriptor,
-        state.products,
-        state.threshold,
-        sig.queryDescriptors,
-        {
-          sourceMode: state.sourceMode === 'photo' ? 'photo' : 'webcam',
-          virtualPresetId: null,
-          detectedBarcode: freshBarcode
-        }
-      );
-    }
 
+    applyRecognitionResult(rawMatchRes, freshBarcode, performance.now() - t0, sig.descriptor);
+    scheduleRecognition(false);
+  }
+
+  function applyRecognitionResult(rawMatchRes, freshBarcode, elapsedMs, liveDesc) {
+    if (!rawMatchRes) return;
     // 3-Frame Temporal Hysteresis on live webcam stream (instant 1-frame lock on barcode or high confidence)
     var matchRes = rawMatchRes;
     var isHighConfidenceInstantLock =
@@ -1285,8 +1960,10 @@
       state.pendingHysteresis = false;
     }
 
-    state.lastInferenceMs = +(performance.now() - t0).toFixed(2);
-    state.liveDescriptor = sig.descriptor;
+    state.lastInferenceMs = +(typeof elapsedMs === 'number' ? elapsedMs : 0).toFixed(2);
+    if (liveDesc) {
+      state.liveDescriptor = liveDesc;
+    }
     state.currentMatch = matchRes.matched ? matchRes.product : null;
     state.currentSimilarity = matchRes.similarity;
     state.topCandidates = matchRes.topCandidates || [];
@@ -1301,8 +1978,7 @@
       state.lastVibratedProductId = null;
     }
 
-    updateRecognitionUI(matchRes, freshBarcode);
-    scheduleRecognition(false);
+    updateRecognitionUI(matchRes, freshBarcode || '');
   }
 
   // State-diffed Merchant Recognition UI Updater
@@ -1345,7 +2021,7 @@
           }
         }
 
-        var thumbSrc = p.thumbnail || EMPTY_THUMB_DATA_URI;
+        var thumbSrc = sanitizeImageSrc(p.thumbnail, EMPTY_THUMB_DATA_URI);
         if (el['rec-img'] && el['rec-img'].getAttribute('src') !== thumbSrc) {
           el['rec-img'].src = thumbSrc;
         }
@@ -1380,12 +2056,21 @@
     var firstThumb = '';
     var mergedDesc = [];
     var mergedNeural = [];
+    var filledDescSlots = 0;
+    for (var c = 0; c < REG_PHOTO_SLOT_COUNT; c++) {
+      var cSlot = state.regPhotoSlots[c];
+      if (cSlot && Array.isArray(cSlot.descriptors) && cSlot.descriptors.length > 0) {
+        filledDescSlots++;
+      }
+    }
+    var perSlotQuota =
+      filledDescSlots > 0 ? Math.max(4, Math.min(12, Math.floor(40 / filledDescSlots))) : 40;
     for (var i = 0; i < REG_PHOTO_SLOT_COUNT; i++) {
       var slot = state.regPhotoSlots[i];
       if (slot && slot.thumbnail) {
         if (!firstThumb) firstThumb = slot.thumbnail;
         if (Array.isArray(slot.descriptors) && slot.descriptors.length > 0) {
-          var slotQuota = VisionEngine.deduplicateDescriptors(slot.descriptors, 4);
+          var slotQuota = VisionEngine.deduplicateDescriptors(slot.descriptors, perSlotQuota);
           mergedDesc = mergedDesc.concat(slotQuota);
         }
         if (slot.neuralDescriptor) {
@@ -1409,7 +2094,11 @@
       slotEl.classList.toggle('has-photo', hasPhoto);
       if (hasPhoto) {
         slotEl.innerHTML =
-          '<img src="' + escapeHtml(slotData.thumbnail) + '" alt="商品縮圖 ' + (i + 1) + '" />';
+          '<img src="' +
+          escapeHtml(sanitizeImageSrc(slotData.thumbnail, EMPTY_THUMB_DATA_URI)) +
+          '" alt="商品縮圖 ' +
+          (i + 1) +
+          '" />';
       } else {
         slotEl.innerHTML = '<span class="reg-slot-num">' + (i + 1) + '</span>';
       }
@@ -1419,14 +2108,14 @@
   function captureFullSquarePhoto(sourceElem, roiRect) {
     try {
       if (!sourceElem || !roiRect || !roiRect.sw || !roiRect.sh) return null;
-      var side = Math.max(256, Math.min(1080, Math.round(Math.min(roiRect.sw, roiRect.sh))));
+      var side = Math.max(256, Math.min(480, Math.round(Math.min(roiRect.sw, roiRect.sh))));
       var c = document.createElement('canvas');
       c.width = side;
       c.height = side;
       var ctx = c.getContext('2d', { alpha: false });
       if (!ctx) return null;
       ctx.drawImage(sourceElem, roiRect.sx, roiRect.sy, roiRect.sw, roiRect.sh, 0, 0, side, side);
-      return c.toDataURL('image/jpeg', 0.92);
+      return c.toDataURL('image/jpeg', 0.80);
     } catch (_) {
       return null;
     }
@@ -1482,18 +2171,27 @@
     }
 
     var extracted = sig.augmentedDescriptors || [sig.descriptor];
-    var neuralDesc =
-      typeof VisionEngine.isNeuralReady === 'function' &&
-      VisionEngine.isNeuralReady() &&
-      typeof VisionEngine.extractNeuralEmbedding === 'function'
-        ? VisionEngine.extractNeuralEmbedding(sourceElem, roiRect, true)
-        : null;
-    state.regPhotoSlots[slotIdx] = {
+    var slotObj = {
       thumbnail: sig.thumbnail || EMPTY_THUMB_DATA_URI,
       fullImage: fullImage,
       descriptors: VisionEngine.deduplicateDescriptors(extracted, 12),
-      neuralDescriptor: neuralDesc
+      neuralDescriptor: null
     };
+    state.regPhotoSlots[slotIdx] = slotObj;
+    if (typeof VisionEngine.isNeuralReady === 'function' && VisionEngine.isNeuralReady()) {
+      if (typeof VisionEngine.extractNeuralEmbeddingAsync === 'function') {
+        slotObj._neuralPromise = VisionEngine.extractNeuralEmbeddingAsync(sourceElem, roiRect, true)
+          .then(function (nDesc) {
+            if (nDesc && state.regPhotoSlots[slotIdx] === slotObj) {
+              slotObj.neuralDescriptor = nDesc;
+              rebuildRegAggregatesFromSlots();
+            }
+          })
+          .catch(function () {});
+      } else if (typeof VisionEngine.extractNeuralEmbedding === 'function') {
+        slotObj.neuralDescriptor = VisionEngine.extractNeuralEmbedding(sourceElem, roiRect, true);
+      }
+    }
     if (wasEmpty) {
       state.regSelectedSlot = findNextEmptyPhotoSlot(slotIdx);
     }
@@ -1514,10 +2212,15 @@
     return true;
   }
 
+  var isSubmittingRegistration = false;
+
   async function handleRegistrationSubmit(e) {
     if (e && typeof e.preventDefault === 'function') {
       e.preventDefault();
     }
+    if (isSubmittingRegistration) return;
+    isSubmittingRegistration = true;
+    try {
 
     var requiredIds = ['reg-name', 'reg-price', 'reg-stock', 'reg-expiry', 'reg-cost', 'reg-category'];
     var firstInvalidEl = null;
@@ -1546,6 +2249,18 @@
     // Ensure visual signature is captured if an optical source is active and no samples exist yet
     if (state.regDescriptors.length === 0 && hasValidOpticalSource()) {
       captureForRegistration(false, true, state.regSelectedSlot);
+    }
+
+    var pendingNeural = [];
+    for (var pni = 0; pni < state.regPhotoSlots.length; pni++) {
+      var pSlot = state.regPhotoSlots[pni];
+      if (pSlot && pSlot._neuralPromise && typeof pSlot._neuralPromise.then === 'function') {
+        pendingNeural.push(pSlot._neuralPromise);
+      }
+    }
+    if (pendingNeural.length > 0) {
+      await Promise.all(pendingNeural);
+      rebuildRegAggregatesFromSlots();
     }
 
     var editingId = el['reg-id'] ? el['reg-id'].value.trim() : '';
@@ -1583,6 +2298,47 @@
     var persistedPhotoFullSlots = state.regPhotoSlots.map(function (s) {
       return s && (s.fullImage || s.thumbnail) ? (s.fullImage || s.thumbnail) : null;
     });
+    if (editingId && typeof IDBStore.getProductMedia === 'function') {
+      var needsMediaFallback = false;
+      for (var si = 0; si < state.regPhotoSlots.length; si++) {
+        var slotObj = state.regPhotoSlots[si];
+        if (slotObj && slotObj.thumbnail && (!slotObj.fullImage || slotObj.fullImage === slotObj.thumbnail)) {
+          needsMediaFallback = true;
+          break;
+        }
+      }
+      if (needsMediaFallback) {
+        var prevMedia = await IDBStore.getProductMedia(editingId);
+        if (prevMedia && Array.isArray(prevMedia.photoFullSlots)) {
+          var existingProdForEdit = state.products.find(function (p) {
+            return p.id === editingId;
+          });
+          for (var mi = 0; mi < persistedPhotoFullSlots.length; mi++) {
+            var curSlot = state.regPhotoSlots[mi];
+            if (
+              curSlot &&
+              curSlot.thumbnail &&
+              (!curSlot.fullImage || curSlot.fullImage === curSlot.thumbnail) &&
+              prevMedia.photoFullSlots[mi] &&
+              (!existingProdForEdit ||
+                !Array.isArray(existingProdForEdit.photoSlots) ||
+                existingProdForEdit.photoSlots[mi] === curSlot.thumbnail)
+            ) {
+              persistedPhotoFullSlots[mi] = prevMedia.photoFullSlots[mi];
+            }
+          }
+        }
+      }
+    }
+    var persistedPhotoDescriptorSlots = state.regPhotoSlots.map(function (s) {
+      return s && Array.isArray(s.descriptors) && s.descriptors.length > 0
+        ? VisionEngine.deduplicateDescriptors(s.descriptors, 12)
+        : null;
+    });
+    var persistedPhotoNeuralSlots = state.regPhotoSlots.map(function (s) {
+      return s && s.neuralDescriptor ? s.neuralDescriptor : null;
+    });
+    var currentDescVer = VisionEngine.CCVD_DESCRIPTOR_VERSION || 5;
 
     var payload = {
       name: prodName,
@@ -1599,9 +2355,11 @@
       thumbnail: state.regThumbnail || EMPTY_THUMB_DATA_URI,
       photoSlots: persistedPhotoSlots,
       photoFullSlots: persistedPhotoFullSlots,
+      photoDescriptorSlots: persistedPhotoDescriptorSlots,
+      photoNeuralSlots: persistedPhotoNeuralSlots,
       descriptors: descriptors,
       neuralDescriptors: Array.isArray(state.regNeuralDescriptors) ? state.regNeuralDescriptors.slice() : [],
-      descriptorVersion: 4,
+      descriptorVersion: currentDescVer,
       isCameraRegistered: true,
       virtualPresetId: null
     };
@@ -1630,8 +2388,12 @@
         spec: payload.spec,
         thumbnail: payload.thumbnail || existing.thumbnail,
         photoSlots: payload.photoSlots,
+        photoFullSlots: payload.photoFullSlots,
+        photoDescriptorSlots: payload.photoDescriptorSlots,
+        photoNeuralSlots: payload.photoNeuralSlots,
         descriptors: payload.descriptors.length > 0 ? payload.descriptors : (existing.descriptors || []),
-        descriptorVersion: 2,
+        neuralDescriptors: payload.neuralDescriptors,
+        descriptorVersion: currentDescVer,
         isCameraRegistered: true,
         virtualPresetId: null,
         createdAt: existing.createdAt || now,
@@ -1654,8 +2416,12 @@
         spec: payload.spec,
         thumbnail: payload.thumbnail,
         photoSlots: payload.photoSlots,
+        photoFullSlots: payload.photoFullSlots,
+        photoDescriptorSlots: payload.photoDescriptorSlots,
+        photoNeuralSlots: payload.photoNeuralSlots,
         descriptors: payload.descriptors,
-        descriptorVersion: 2,
+        neuralDescriptors: payload.neuralDescriptors,
+        descriptorVersion: currentDescVer,
         isCameraRegistered: true,
         virtualPresetId: null,
         createdAt: now,
@@ -1665,7 +2431,10 @@
     }
 
     VisionEngine.ensureProductCache(savedProduct);
-    notifyPeers();
+    if (typeof VisionEngine.ensureProductNeuralCache === 'function') {
+      VisionEngine.ensureProductNeuralCache(savedProduct);
+    }
+    notifyPeers(savedProduct);
 
     // Async persist to server (or Offline Outbox if offline / standalone APK)
     var isRemoteServerOrigin =
@@ -1685,13 +2454,28 @@
             if (!Array.isArray(data.product.photoSlots)) {
               data.product.photoSlots = savedProduct.photoSlots;
             }
+            if (!Array.isArray(data.product.photoFullSlots)) {
+              data.product.photoFullSlots = savedProduct.photoFullSlots;
+            }
+            if (!Array.isArray(data.product.photoDescriptorSlots)) {
+              data.product.photoDescriptorSlots = savedProduct.photoDescriptorSlots;
+            }
+            if (!Array.isArray(data.product.photoNeuralSlots)) {
+              data.product.photoNeuralSlots = savedProduct.photoNeuralSlots;
+            }
+            if (!Array.isArray(data.product.neuralDescriptors)) {
+              data.product.neuralDescriptors = savedProduct.neuralDescriptors;
+            }
             VisionEngine.ensureProductCache(data.product);
+            if (typeof VisionEngine.ensureProductNeuralCache === 'function') {
+              VisionEngine.ensureProductNeuralCache(data.product);
+            }
             var sIdx = state.products.findIndex(function (p) {
               return p.id === savedProduct.id || p.id === data.product.id;
             });
             if (sIdx >= 0) state.products[sIdx] = data.product;
             savedProduct = data.product;
-            saveToLocalStorage();
+            saveToLocalStorage(savedProduct);
             renderInventoryCardsList();
           }
         } else if (res.status >= 500) {
@@ -1724,9 +2508,12 @@
       topCandidates: [{ product: savedProduct, similarity: 0.998 }]
     });
 
-    triggerHaptic(35);
-    playTone(1320, 75, 'sine');
-    showToast('✅ 建檔完成：「' + savedProduct.name + '」已儲存！');
+      triggerHaptic(35);
+      playTone(1320, 75, 'sine');
+      showToast('✅ 建檔完成：「' + savedProduct.name + '」已儲存！');
+    } finally {
+      isSubmittingRegistration = false;
+    }
   }
 
   function clearFormInvalidHighlights() {
@@ -1762,6 +2549,7 @@
     }
 
     state.regDescriptors = [];
+    state.regNeuralDescriptors = [];
     state.regThumbnail = '';
     state.regPhotoSlots = createEmptyPhotoSlots();
     state.regSelectedSlot = findFirstEmptyPhotoSlot();
@@ -1793,25 +2581,48 @@
 
     var existingDescriptors = Array.isArray(p.descriptors) ? p.descriptors.slice() : [];
     state.regPhotoSlots = createEmptyPhotoSlots();
-    var assignedDescriptors = false;
     var existingNeural = Array.isArray(p.neuralDescriptors) ? p.neuralDescriptors.slice() : [];
+    var hasPerSlotDesc = Array.isArray(p.photoDescriptorSlots) && p.photoDescriptorSlots.length > 0;
+    var hasPerSlotNeural = Array.isArray(p.photoNeuralSlots) && p.photoNeuralSlots.length > 0;
     var neuralCursor = 0;
     if (Array.isArray(p.photoSlots) && p.photoSlots.length > 0) {
       var restoreLen = Math.min(p.photoSlots.length, REG_PHOTO_SLOT_COUNT);
+      var filledIndices = [];
+      for (var fi = 0; fi < restoreLen; fi++) {
+        if (p.photoSlots[fi]) filledIndices.push(fi);
+      }
+      var anyRestoredDesc = false;
       for (var i = 0; i < restoreLen; i++) {
         if (p.photoSlots[i]) {
           var restoredFull =
             Array.isArray(p.photoFullSlots) && p.photoFullSlots[i]
               ? p.photoFullSlots[i]
               : p.photoSlots[i];
-          var restoredNeural = neuralCursor < existingNeural.length ? existingNeural[neuralCursor++] : null;
+          var restoredDescs =
+            hasPerSlotDesc && Array.isArray(p.photoDescriptorSlots[i])
+              ? p.photoDescriptorSlots[i].slice()
+              : [];
+          if (restoredDescs.length > 0) anyRestoredDesc = true;
+          var restoredNeural = hasPerSlotNeural
+            ? p.photoNeuralSlots[i] || null
+            : neuralCursor < existingNeural.length
+              ? existingNeural[neuralCursor++]
+              : null;
           state.regPhotoSlots[i] = {
             thumbnail: p.photoSlots[i],
             fullImage: restoredFull,
-            descriptors: !assignedDescriptors ? existingDescriptors : [],
+            descriptors: restoredDescs,
             neuralDescriptor: restoredNeural
           };
-          assignedDescriptors = true;
+        }
+      }
+      if (!anyRestoredDesc && filledIndices.length > 0 && existingDescriptors.length > 0) {
+        var chunkSize = Math.ceil(existingDescriptors.length / filledIndices.length);
+        for (var k = 0; k < filledIndices.length; k++) {
+          var slotAt = state.regPhotoSlots[filledIndices[k]];
+          if (slotAt) {
+            slotAt.descriptors = existingDescriptors.slice(k * chunkSize, (k + 1) * chunkSize);
+          }
         }
       }
     } else if (p.thumbnail) {
@@ -1819,7 +2630,9 @@
         thumbnail: p.thumbnail,
         fullImage: (Array.isArray(p.photoFullSlots) && p.photoFullSlots[0]) || p.thumbnail,
         descriptors: existingDescriptors,
-        neuralDescriptor: existingNeural.length > 0 ? existingNeural[0] : null
+        neuralDescriptor:
+          (hasPerSlotNeural && p.photoNeuralSlots[0]) ||
+          (existingNeural.length > 0 ? existingNeural[0] : null)
       };
     }
 
@@ -1831,6 +2644,26 @@
 
     renderRegPhotoGrid();
     syncRegCameraVideo();
+
+    if (p.id && typeof IDBStore.getProductMedia === 'function') {
+      var editingProdId = p.id;
+      var origPhotoSlots = Array.isArray(p.photoSlots) ? p.photoSlots.slice() : null;
+      IDBStore.getProductMedia(editingProdId).then(function (mediaRec) {
+        if (!mediaRec || !Array.isArray(mediaRec.photoFullSlots)) return;
+        if (!el['reg-id'] || el['reg-id'].value.trim() !== editingProdId) return;
+        for (var hi = 0; hi < REG_PHOTO_SLOT_COUNT; hi++) {
+          var fullUrl = mediaRec.photoFullSlots[hi];
+          var curSlot = state.regPhotoSlots[hi];
+          if (!fullUrl || !curSlot || !curSlot.thumbnail) continue;
+          if (curSlot.fullImage === curSlot.thumbnail) {
+            if (!origPhotoSlots || origPhotoSlots[hi] === curSlot.thumbnail || hi === 0) {
+              curSlot.fullImage = fullUrl;
+            }
+          }
+        }
+      });
+    }
+
     showToast('✏️ 正在編輯「' + p.name + '」');
   }
 
@@ -1946,7 +2779,13 @@
     wakeFromEcoSleep();
     state.hasEvaluatedFrame = true;
     state.isActivelyMoving = false;
-    notifyPeers();
+    persistDeleteProduct(deletedId);
+    updateCatalogBadge();
+    if (broadcastChannel) {
+      try {
+        broadcastChannel.postMessage({ type: 'state_updated', timestamp: Date.now() });
+      } catch (_) {}
+    }
     invalidateRecognitionUICache();
 
     if (!state.currentMatch) {
@@ -2434,7 +3273,12 @@
         captureForRegistration(false, false, state.regSelectedSlot);
       }
     }
-    scheduleRecognition(true);
+    if (state.activeTab === 'scan') {
+      VisionEngine.resetMotionGate();
+      scheduleRecognition(true);
+    } else {
+      cancelScheduledRecognition();
+    }
   }
 
   function setupEvents() {
@@ -2784,8 +3628,9 @@
     }
 
     function openPhotoPreviewModal(src) {
-      if (!src || !el['photo-preview-backdrop'] || !el['photo-preview-img']) return;
-      el['photo-preview-img'].src = src;
+      var safeSrc = sanitizeImageSrc(src, '');
+      if (!safeSrc || !el['photo-preview-backdrop'] || !el['photo-preview-img']) return;
+      el['photo-preview-img'].src = safeSrc;
       el['photo-preview-backdrop'].classList.remove('hidden');
     }
 
@@ -3056,9 +3901,31 @@
       }
     });
 
-    // 9. Automatic Offline Outbox Replay on Network Recovery
+    // 9. Automatic Offline Outbox Replay, SSE Reconnect & Deferred Neural Init on Network Recovery
     window.addEventListener('online', function () {
       flushOutboxToServer();
+      var isRemoteOrigin =
+        (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+        window.location.hostname !== 'visionpos.local';
+      if (isRemoteOrigin && !activeEventSource) {
+        connectSSE();
+      }
+      if (typeof VisionEngine.isNeuralReady === 'function' && !VisionEngine.isNeuralReady()) {
+        initNeuralAndUpgradeProducts();
+      }
+    });
+
+    window.addEventListener('pagehide', function () {
+      cancelScheduledRecognition();
+      clearBgCameraReleaseTimer();
+      stopWebcamStream();
+      closeActiveSSE();
+      if (broadcastChannel && typeof broadcastChannel.close === 'function') {
+        try {
+          broadcastChannel.close();
+        } catch (_) {}
+        broadcastChannel = null;
+      }
     });
 
     // 10. 10-Second Background Camera Sensor Auto-Release & Seamless Foreground Resume
@@ -3087,6 +3954,12 @@
           state.autoPausedWebcamInBg = false;
           await startWebcamStream(true);
         }
+        var isRemoteOriginFg =
+          (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+          window.location.hostname !== 'visionpos.local';
+        if (isRemoteOriginFg && !activeEventSource) {
+          connectSSE();
+        }
         VisionEngine.resetMotionGate();
         scheduleRecognition(true);
       }
@@ -3107,6 +3980,213 @@
         })
         .catch(function () {});
     }
+  }
+
+  function extractCcvdFromDataUrl(srcUrl) {
+    if (!srcUrl || typeof srcUrl !== 'string' || srcUrl === EMPTY_THUMB_DATA_URI || srcUrl.length < 64) {
+      return Promise.resolve(null);
+    }
+    if (typeof Image === 'undefined') {
+      if (typeof VisionEngine.extractDescriptorsFromThumbnail === 'function') {
+        return new Promise(function (resolve) {
+          try {
+            VisionEngine.extractDescriptorsFromThumbnail(srcUrl, function (newDescs) {
+              resolve(Array.isArray(newDescs) && newDescs.length > 0 ? newDescs : null);
+            });
+          } catch (_) {
+            resolve(null);
+          }
+        });
+      }
+      return Promise.resolve(null);
+    }
+    return new Promise(function (resolve) {
+      try {
+        var img = new Image();
+        img.onload = function () {
+          try {
+            var w = img.naturalWidth || img.width || 0;
+            var h = img.naturalHeight || img.height || 0;
+            if (w <= 0 || h <= 0) {
+              resolve(null);
+              return;
+            }
+            var sig = VisionEngine.captureFrameSignature(img, { sx: 0, sy: 0, sw: w, sh: h }, true);
+            var rawList = sig && (sig.augmentedDescriptors || (sig.descriptor ? [sig.descriptor] : null));
+            var deduped =
+              Array.isArray(rawList) && rawList.length > 0
+                ? VisionEngine.deduplicateDescriptors(rawList, 12)
+                : null;
+            resolve(deduped && deduped.length > 0 ? deduped : null);
+          } catch (_) {
+            resolve(null);
+          }
+        };
+        img.onerror = function () {
+          resolve(null);
+        };
+        img.src = srcUrl;
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  var ccvdUpgradeRunning = false;
+  async function upgradeProductsCCVDv5() {
+    if (ccvdUpgradeRunning) return;
+    ccvdUpgradeRunning = true;
+    try {
+      var targetVersion = VisionEngine.CCVD_DESCRIPTOR_VERSION || 5;
+      var list = state.products.slice();
+      var upgradedAny = false;
+      for (var i = 0; i < list.length; i++) {
+        var prod = list[i];
+        if (!prod || !prod.id) continue;
+        if ((Number(prod.descriptorVersion) || 0) >= targetVersion) continue;
+
+        var mediaRec = typeof IDBStore.getProductMedia === 'function' ? await IDBStore.getProductMedia(prod.id) : null;
+        var slotSources = createEmptyPhotoSlots();
+        var anySlotSource = false;
+        for (var s = 0; s < REG_PHOTO_SLOT_COUNT; s++) {
+          var idbFull = mediaRec && Array.isArray(mediaRec.photoFullSlots) ? mediaRec.photoFullSlots[s] : null;
+          var inlineFull = Array.isArray(prod.photoFullSlots) ? prod.photoFullSlots[s] : null;
+          var thumbSrc = Array.isArray(prod.photoSlots) ? prod.photoSlots[s] : null;
+          var picked = idbFull || inlineFull || thumbSrc || null;
+          if (typeof picked === 'string' && picked !== EMPTY_THUMB_DATA_URI && picked.length >= 64) {
+            slotSources[s] = picked;
+            anySlotSource = true;
+          }
+        }
+        if (
+          !anySlotSource &&
+          typeof prod.thumbnail === 'string' &&
+          prod.thumbnail !== EMPTY_THUMB_DATA_URI &&
+          prod.thumbnail.length >= 64
+        ) {
+          slotSources[0] = prod.thumbnail;
+          anySlotSource = true;
+        }
+        if (!anySlotSource) continue;
+
+        var newDescriptors = [];
+        var newPhotoDescSlots = createEmptyPhotoSlots();
+        var extractedAny = false;
+        for (var u = 0; u < REG_PHOTO_SLOT_COUNT; u++) {
+          if (!slotSources[u]) continue;
+          var slotDescs = await extractCcvdFromDataUrl(slotSources[u]);
+          if (Array.isArray(slotDescs) && slotDescs.length > 0) {
+            extractedAny = true;
+            newPhotoDescSlots[u] = VisionEngine.deduplicateDescriptors(slotDescs, 12);
+            for (var d = 0; d < slotDescs.length; d++) {
+              newDescriptors.push(slotDescs[d]);
+            }
+          }
+        }
+
+        if (extractedAny && newDescriptors.length > 0) {
+          prod.descriptors = VisionEngine.deduplicateDescriptors(newDescriptors, 40);
+          prod.photoDescriptorSlots = newPhotoDescSlots;
+          prod.descriptorVersion = targetVersion;
+          delete prod._f32Descs;
+          delete prod._centroid;
+          delete prod._f32Source;
+          delete prod._f32Len;
+          VisionEngine.ensureProductCache(prod);
+          saveToLocalStorage(prod);
+          upgradedAny = true;
+        }
+      }
+      if (upgradedAny) {
+        scheduleRecognition(true);
+      }
+    } catch (_) {
+    } finally {
+      ccvdUpgradeRunning = false;
+    }
+  }
+
+  var neuralBootRunning = false;
+  function initNeuralAndUpgradeProducts() {
+    if (neuralBootRunning || typeof VisionEngine.initNeuralEngine !== 'function') {
+      return Promise.resolve(false);
+    }
+    neuralBootRunning = true;
+    return VisionEngine.initNeuralEngine()
+      .then(async function (ready) {
+        if (!ready || typeof VisionEngine.extractNeuralFromDataUrl !== 'function') return false;
+        var changed = false;
+        var list = state.products.slice();
+        for (var pIdx = 0; pIdx < list.length; pIdx++) {
+          var prod = list[pIdx];
+          if (!prod || !prod.id) continue;
+          var hasV2Neural =
+            Array.isArray(prod.neuralDescriptors) &&
+            prod.neuralDescriptors.length > 0 &&
+            typeof prod.neuralDescriptors[0] === 'string' &&
+            prod.neuralDescriptors[0].indexOf('N2:') === 0;
+          if (hasV2Neural) continue;
+
+          var mediaRec = typeof IDBStore.getProductMedia === 'function' ? await IDBStore.getProductMedia(prod.id) : null;
+          var slotSources = createEmptyPhotoSlots();
+          var anySlotSource = false;
+          for (var s = 0; s < REG_PHOTO_SLOT_COUNT; s++) {
+            var idbFull = mediaRec && Array.isArray(mediaRec.photoFullSlots) ? mediaRec.photoFullSlots[s] : null;
+            var fullSrc = Array.isArray(prod.photoFullSlots) ? prod.photoFullSlots[s] : null;
+            var thumbSrc = Array.isArray(prod.photoSlots) ? prod.photoSlots[s] : null;
+            var picked = idbFull || fullSrc || thumbSrc || null;
+            if (typeof picked === 'string' && picked !== EMPTY_THUMB_DATA_URI && picked.length >= 64) {
+              slotSources[s] = picked;
+              anySlotSource = true;
+            }
+          }
+          if (
+            !anySlotSource &&
+            typeof prod.thumbnail === 'string' &&
+            prod.thumbnail !== EMPTY_THUMB_DATA_URI &&
+            prod.thumbnail.length >= 64
+          ) {
+            slotSources[0] = prod.thumbnail;
+          }
+
+          var extractedNeural = [];
+          var newPhotoNeuralSlots = createEmptyPhotoSlots();
+          for (var u = 0; u < REG_PHOTO_SLOT_COUNT; u++) {
+            if (!slotSources[u]) continue;
+            var nVec = await VisionEngine.extractNeuralFromDataUrl(slotSources[u]);
+            if (nVec) {
+              extractedNeural.push(nVec);
+              newPhotoNeuralSlots[u] = nVec;
+            }
+          }
+          if (extractedNeural.length > 0) {
+            prod.neuralDescriptors = extractedNeural;
+            prod.photoNeuralSlots = newPhotoNeuralSlots;
+            delete prod._f32Neural;
+            delete prod._f32NeuralSource;
+            delete prod._f32NeuralLen;
+            if (typeof VisionEngine.ensureProductNeuralCache === 'function') {
+              VisionEngine.ensureProductNeuralCache(prod);
+            }
+            saveToLocalStorage(prod);
+            changed = true;
+          }
+        }
+        if (changed) {
+          if (typeof VisionEngine.ensureFlatNeuralIndex === 'function') {
+            VisionEngine.ensureFlatNeuralIndex(state.products);
+          }
+          scheduleRecognition(true);
+        }
+        return true;
+      })
+      .catch(function () {
+        return false;
+      })
+      .then(function (ok) {
+        neuralBootRunning = false;
+        return ok;
+      });
   }
 
   // Boot Merchant Application
@@ -3134,50 +4214,8 @@
 
     // Automatically start live optical camera on launch (gracefully falls back to standby guide if unavailable)
     await startWebcamStream(true);
-    // Start MobileNetV2 neural engine asynchronously (non-blocking) and auto-upgrade existing products
-    if (typeof VisionEngine.initNeuralEngine === 'function') {
-      VisionEngine.initNeuralEngine().then(async function (ready) {
-        if (!ready || typeof VisionEngine.extractNeuralFromDataUrl !== 'function') return;
-        var changed = false;
-        for (var pIdx = 0; pIdx < state.products.length; pIdx++) {
-          var prod = state.products[pIdx];
-          if (!prod) continue;
-          var hasV2Neural =
-            Array.isArray(prod.neuralDescriptors) &&
-            prod.neuralDescriptors.length > 0 &&
-            typeof prod.neuralDescriptors[0] === 'string' &&
-            prod.neuralDescriptors[0].indexOf('N2:') === 0;
-          if (hasV2Neural) continue;
-          var sources = [];
-          if (Array.isArray(prod.photoFullSlots)) {
-            for (var s = 0; s < prod.photoFullSlots.length; s++) {
-              if (prod.photoFullSlots[s]) sources.push(prod.photoFullSlots[s]);
-            }
-          }
-          if (sources.length === 0 && Array.isArray(prod.photoSlots)) {
-            for (var t = 0; t < prod.photoSlots.length; t++) {
-              if (prod.photoSlots[t]) sources.push(prod.photoSlots[t]);
-            }
-          }
-          if (sources.length === 0 && prod.thumbnail) {
-            sources.push(prod.thumbnail);
-          }
-          var extractedNeural = [];
-          for (var u = 0; u < sources.length; u++) {
-            var nVec = await VisionEngine.extractNeuralFromDataUrl(sources[u]);
-            if (nVec) extractedNeural.push(nVec);
-          }
-          if (extractedNeural.length > 0) {
-            prod.neuralDescriptors = extractedNeural;
-            delete prod._f32Neural;
-            changed = true;
-          }
-        }
-        if (changed) {
-          saveLocalStore();
-          scheduleRecognition(true);
-        }
-      });
-    }
+    // Upgrade legacy CCVD descriptors to v5 and start MobileNetV2 asynchronously (non-blocking)
+    upgradeProductsCCVDv5();
+    initNeuralAndUpgradeProducts();
   });
 })();

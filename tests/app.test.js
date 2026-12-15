@@ -1,0 +1,1659 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ENGINE_CODE = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'vision-engine.js'), 'utf8');
+const APP_CODE = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+
+function paintScenePattern(pixels, width, height, patternId) {
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      let r = 20;
+      let g = 25;
+      let b = 30;
+      const nx = x / width;
+      const ny = y / height;
+      const inCenter = nx > 0.25 && nx < 0.75 && ny > 0.25 && ny < 0.75;
+
+      if (patternId === 'coffee') {
+        if (inCenter) {
+          const stripe = ((x >> 3) + (y >> 3)) % 2 === 0;
+          r = stripe ? 210 : 120;
+          g = stripe ? 130 : 60;
+          b = stripe ? 30 : 15;
+        } else {
+          r = 35; g = 40; b = 48;
+        }
+      } else if (patternId === 'matcha') {
+        if (inCenter) {
+          const ring = Math.abs(nx - 0.5) + Math.abs(ny - 0.5) < 0.22;
+          r = ring ? 230 : 25;
+          g = ring ? 250 : 175;
+          b = ring ? 235 : 70;
+        } else {
+          r = 25; g = 32; b = 38;
+        }
+      } else if (patternId === 'berry') {
+        if (inCenter) {
+          const check = ((x >> 4) % 2) ^ ((y >> 4) % 2);
+          r = check ? 225 : 65;
+          g = check ? 40 : 15;
+          b = check ? 190 : 120;
+        } else {
+          r = 30; g = 24; b = 36;
+        }
+      }
+      pixels[idx] = r;
+      pixels[idx + 1] = g;
+      pixels[idx + 2] = b;
+      pixels[idx + 3] = 255;
+    }
+  }
+}
+
+function makeClassList(initial) {
+  const set = new Set(initial || []);
+  return {
+    add: (...cls) => cls.forEach((c) => set.add(c)),
+    remove: (...cls) => cls.forEach((c) => set.delete(c)),
+    toggle: (c, force) => {
+      if (force === undefined) {
+        if (set.has(c)) {
+          set.delete(c);
+          return false;
+        }
+        set.add(c);
+        return true;
+      }
+      if (force) set.add(c);
+      else set.delete(c);
+      return Boolean(force);
+    },
+    contains: (c) => set.has(c)
+  };
+}
+
+function createCanvasCtx(canvas) {
+  function ensurePixels() {
+    const w = Math.max(1, canvas.width | 0);
+    const h = Math.max(1, canvas.height | 0);
+    if (!canvas._pixels || canvas._pixels.length !== w * h * 4) {
+      canvas._pixels = new Uint8ClampedArray(w * h * 4);
+    }
+    return { w, h, buf: canvas._pixels };
+  }
+
+  return {
+    fillStyle: '#000',
+    strokeStyle: '#000',
+    font: '12px sans-serif',
+    textAlign: 'center',
+    lineWidth: 1,
+    createRadialGradient: () => ({ addColorStop: () => {} }),
+    createLinearGradient: () => ({ addColorStop: () => {} }),
+    fillRect: (x, y, w, h) => {
+      ensurePixels();
+    },
+    fillText: () => {},
+    beginPath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    arc: () => {},
+    ellipse: () => {},
+    roundRect: () => {},
+    quadraticCurveTo: () => {},
+    closePath: () => {},
+    fill: () => {},
+    stroke: () => {},
+    save: () => {},
+    restore: () => {},
+    translate: () => {},
+    rotate: () => {},
+    scale: () => {},
+    drawImage: function (...args) {
+      const dstInfo = ensurePixels();
+      const src = args[0];
+      if (!src) return;
+      const srcW = src.videoWidth || src.naturalWidth || src.width || 640;
+      const srcH = src.videoHeight || src.naturalHeight || src.height || 480;
+      let sx = 0, sy = 0, sw = srcW, sh = srcH;
+      let dx = 0, dy = 0, dw = dstInfo.w, dh = dstInfo.h;
+      if (args.length === 9) {
+        [, sx, sy, sw, sh, dx, dy, dw, dh] = args;
+      } else if (args.length === 5) {
+        [, dx, dy, dw, dh] = args;
+      } else if (args.length === 3) {
+        [, dx, dy] = args;
+        dw = srcW;
+        dh = srcH;
+      }
+      const srcPix = src._pixels;
+      if (!srcPix) return;
+
+      for (let y = 0; y < dh; y++) {
+        const ty = dy + y;
+        if (ty < 0 || ty >= dstInfo.h) continue;
+        const fy = Math.min(srcH - 1, Math.max(0, Math.floor(sy + ((y + 0.5) * sh) / Math.max(1, dh))));
+        for (let x = 0; x < dw; x++) {
+          const tx = dx + x;
+          if (tx < 0 || tx >= dstInfo.w) continue;
+          const fx = Math.min(srcW - 1, Math.max(0, Math.floor(sx + ((x + 0.5) * sw) / Math.max(1, dw))));
+          const sp = (fy * srcW + fx) * 4;
+          const dp = (ty * dstInfo.w + tx) * 4;
+          dstInfo.buf[dp] = srcPix[sp];
+          dstInfo.buf[dp + 1] = srcPix[sp + 1];
+          dstInfo.buf[dp + 2] = srcPix[sp + 2];
+          dstInfo.buf[dp + 3] = 255;
+        }
+      }
+    },
+    getImageData: (x, y, w, h) => {
+      const { buf } = ensurePixels();
+      return { data: buf };
+    }
+  };
+}
+
+function createMockElement(id, tagName = 'DIV') {
+  const listeners = new Map();
+  const attrs = new Map();
+  const styleProps = new Map();
+  let _innerHTML = '';
+
+  const elem = {
+    id,
+    tagName,
+    value: '',
+    textContent: '',
+    width: id === 'stage-canvas' ? 640 : 128,
+    height: id === 'stage-canvas' ? 480 : 128,
+    videoWidth: 640,
+    videoHeight: 480,
+    readyState: 4,
+    srcObject: null,
+    _pixels: id.includes('video') ? new Uint8ClampedArray(640 * 480 * 4) : null,
+    classList: makeClassList(
+      id === 'view-register' ||
+        id === 'view-form-modal' ||
+        id === 'recognized-product-card' ||
+        id === 'card-context-menu-backdrop' ||
+        id === 'delete-confirm-backdrop' ||
+        id === 'photo-preview-backdrop' ||
+        id === 'btn-modal-delete'
+        ? ['hidden']
+        : []
+    ),
+    style: {
+      setProperty: (k, v) => styleProps.set(k, v),
+      getPropertyValue: (k) => styleProps.get(k) || ''
+    },
+    parentNode: {
+      classList: makeClassList()
+    },
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent: (ev) => {
+      const type = typeof ev === 'string' ? ev : ev.type;
+      const eventObj = typeof ev === 'string' ? { type } : ev;
+      if (!eventObj.target) eventObj.target = elem;
+      if (!eventObj.preventDefault) eventObj.preventDefault = () => {};
+      if (!eventObj.stopPropagation) eventObj.stopPropagation = () => {};
+      const list = listeners.get(type) || [];
+      for (const fn of list) fn(eventObj);
+    },
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    getAttribute: (k) => (k === 'src' ? elem._src || '' : attrs.get(k) || null),
+    removeAttribute: (k) => attrs.delete(k),
+    focus: () => {},
+    blur: () => {},
+    reset: () => {},
+    play: () => Promise.resolve(),
+    querySelectorAll: (sel) => {
+      if (sel === '.roi-corner') {
+        return [{ style: {} }, { style: {} }, { style: {} }, { style: {} }];
+      }
+      return [];
+    },
+    getContext: () => createCanvasCtx(elem),
+    toDataURL: (mime) => {
+      const type = mime || 'image/png';
+      // Sample 8x8 pixels so Image mock can reconstruct distinct patterns for neural extraction
+      const w = Math.max(1, elem.width | 0);
+      const h = Math.max(1, elem.height | 0);
+      const sample = new Uint8Array(8 * 8 * 3);
+      if (elem._pixels) {
+        let p = 0;
+        for (let sy = 0; sy < 8; sy++) {
+          const iy = Math.floor(((sy + 0.5) * h) / 8);
+          for (let sx = 0; sx < 8; sx++) {
+            const ix = Math.floor(((sx + 0.5) * w) / 8);
+            const idx = (iy * w + ix) * 4;
+            sample[p++] = elem._pixels[idx];
+            sample[p++] = elem._pixels[idx + 1];
+            sample[p++] = elem._pixels[idx + 2];
+          }
+        }
+      }
+      return `data:${type};base64,${Buffer.from(sample).toString('base64')}`;
+    }
+  };
+
+  Object.defineProperty(elem, 'src', {
+    get() {
+      return elem._src || '';
+    },
+    set(val) {
+      elem._src = val;
+    }
+  });
+  Object.defineProperty(elem, 'innerHTML', {
+    get() {
+      return _innerHTML;
+    },
+    set(val) {
+      _innerHTML = String(val || '');
+    }
+  });
+  return elem;
+}
+
+function createHarness(options = {}) {
+  const localMap = options.localMap || new Map();
+  const idbStores = options.idbStores || {
+    kv: options.idbMap || new Map(),
+    products: new Map(),
+    media: new Map()
+  };
+  const idbState = options.idbState || {
+    version:
+      options.initialIdbVersion !== undefined
+        ? options.initialIdbVersion
+        : idbStores.kv.has('meta') || idbStores.products.size > 0
+          ? 2
+          : 1
+  };
+  const storeMeta = new Map([
+    ['kv', {}],
+    ['products', { keyPath: 'id' }],
+    ['media', { keyPath: 'productId' }]
+  ]);
+  const createdStores = new Set(['kv']);
+  if (idbState.version >= 2) {
+    createdStores.add('products');
+    createdStores.add('media');
+  }
+
+  const elements = new Map();
+  const windowListeners = new Map();
+  const docListeners = new Map();
+  const headChildren = [];
+  const timers = new Map();
+  let nextTimerId = 1;
+  let timeOffsetMs = 0;
+
+  const MockDate = function (...args) {
+    if (args.length === 0) return new Date(Date.now() + timeOffsetMs);
+    return new Date(...args);
+  };
+  MockDate.prototype = Date.prototype;
+  MockDate.now = () => Date.now() + timeOffsetMs;
+  MockDate.parse = Date.parse;
+  MockDate.UTC = Date.UTC;
+
+  const knownIds = [
+    'merchant-workspace', 'viewport-section', 'viewport-container', 'camera-video', 'stage-canvas',
+    'hud-overlay', 'hud-scan-dot', 'hud-live-label', 'hud-live-badge', 'roi-reticle',
+    'merchant-bottom-nav', 'tab-btn-scan', 'tab-btn-register', 'tab-label-scan', 'tab-label-register',
+    'view-scan', 'view-register', 'view-form-modal', 'inventory-cards-list',
+    'recognized-product-card', 'rec-img', 'rec-name', 'rec-price', 'rec-stock', 'rec-expiry', 'rec-cost',
+    'floating-capture-dock', 'btn-jump-register',
+    'card-context-menu-backdrop', 'card-context-menu', 'btn-ctx-edit', 'btn-ctx-delete',
+    'delete-confirm-backdrop', 'delete-confirm-modal', 'delete-confirm-text', 'delete-confirm-prod-name',
+    'btn-cancel-delete', 'btn-confirm-delete',
+    'reg-capture-bar', 'reg-camera-video', 'reg-photo-grid',
+    'reg-slot-0', 'reg-slot-1', 'reg-slot-2', 'reg-slot-3', 'reg-slot-4',
+    'reg-slot-5', 'reg-slot-6', 'reg-slot-7', 'reg-slot-8', 'reg-slot-9',
+    'btn-capture-frame', 'register-product-form', 'reg-id', 'reg-name', 'reg-price', 'reg-stock',
+    'reg-expiry', 'reg-cost', 'reg-sku', 'reg-barcode', 'reg-category', 'reg-unit', 'reg-location',
+    'reg-spec', 'btn-submit-reg', 'btn-reset-reg-form', 'btn-modal-delete',
+    'photo-preview-backdrop', 'photo-preview-img', 'toast-stack'
+  ];
+
+  for (const id of knownIds) {
+    const tag = id.startsWith('reg-') && !id.startsWith('reg-slot') && !id.includes('video') && !id.includes('bar') && !id.includes('grid')
+      ? 'INPUT'
+      : 'DIV';
+    elements.set(id, createMockElement(id, tag));
+  }
+
+  paintScenePattern(elements.get('camera-video')._pixels, 640, 480, options.initialPattern || 'coffee');
+  elements.get('reg-camera-video')._pixels = elements.get('camera-video')._pixels;
+
+  const cloneVal = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+
+  const mockIndexedDB = {
+    open: (_name, requestedVersion = 1) => {
+      const req = {
+        result: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null
+      };
+      const db = {
+        objectStoreNames: {
+          contains: (storeName) => createdStores.has(storeName)
+        },
+        createObjectStore: (storeName, opts = {}) => {
+          createdStores.add(storeName);
+          if (!idbStores[storeName]) idbStores[storeName] = new Map();
+          if (opts && opts.keyPath) {
+            storeMeta.set(storeName, { keyPath: opts.keyPath });
+          } else if (!storeMeta.has(storeName)) {
+            storeMeta.set(storeName, {});
+          }
+          return { name: storeName };
+        },
+        transaction: (storeNames, mode = 'readonly') => {
+          const allowed = Array.isArray(storeNames) ? storeNames : [storeNames];
+          let pendingAsync = 0;
+          let initDone = false;
+          let completed = false;
+          const tx = {
+            mode,
+            oncomplete: null,
+            onerror: null,
+            onabort: null,
+            objectStore: (storeName) => {
+              if (!allowed.includes(storeName) || !createdStores.has(storeName)) {
+                throw new Error('Store not in transaction: ' + storeName);
+              }
+              const storeMap = idbStores[storeName] || (idbStores[storeName] = new Map());
+              const meta = storeMeta.get(storeName) || {};
+              return {
+                get: (k) => {
+                  const r = { result: null, onsuccess: null, onerror: null };
+                  pendingAsync++;
+                  queueMicrotask(() => {
+                    r.result = storeMap.has(k) ? cloneVal(storeMap.get(k)) : undefined;
+                    if (r.onsuccess) r.onsuccess({ target: { result: r.result } });
+                    pendingAsync--;
+                    maybeComplete();
+                  });
+                  return r;
+                },
+                put: (val, explicitKey) => {
+                  const cloned = cloneVal(val);
+                  const key = meta.keyPath ? cloned[meta.keyPath] : explicitKey;
+                  storeMap.set(key, cloned);
+                  return { result: key };
+                },
+                delete: (k) => {
+                  storeMap.delete(k);
+                  return { result: undefined };
+                },
+                clear: () => {
+                  storeMap.clear();
+                  return { result: undefined };
+                },
+                openCursor: () => {
+                  const r = { result: null, onsuccess: null, onerror: null };
+                  const snapshot = Array.from(storeMap.values()).map((v) => cloneVal(v));
+                  let idx = 0;
+                  pendingAsync++;
+                  function stepCursor() {
+                    queueMicrotask(() => {
+                      if (idx < snapshot.length) {
+                        const value = snapshot[idx];
+                        const cursor = {
+                          value,
+                          continue: () => {
+                            idx++;
+                            stepCursor();
+                          }
+                        };
+                        r.result = cursor;
+                        if (r.onsuccess) r.onsuccess({ target: { result: cursor } });
+                      } else {
+                        r.result = null;
+                        if (r.onsuccess) r.onsuccess({ target: { result: null } });
+                        pendingAsync--;
+                        maybeComplete();
+                      }
+                    });
+                  }
+                  stepCursor();
+                  return r;
+                }
+              };
+            }
+          };
+          function maybeComplete() {
+            if (!initDone || pendingAsync > 0 || completed) return;
+            completed = true;
+            queueMicrotask(() => {
+              if (tx.oncomplete) tx.oncomplete();
+            });
+          }
+          queueMicrotask(() => {
+            initDone = true;
+            maybeComplete();
+          });
+          return tx;
+        }
+      };
+
+      queueMicrotask(() => {
+        req.result = db;
+        if (requestedVersion > idbState.version) {
+          if (req.onupgradeneeded) {
+            req.onupgradeneeded({ target: { result: db } });
+          }
+          idbState.version = requestedVersion;
+        }
+        if (req.onsuccess) req.onsuccess();
+      });
+      return req;
+    }
+  };
+
+  class MockImage {
+    constructor() {
+      this._src = '';
+      this.naturalWidth = 128;
+      this.naturalHeight = 128;
+      this.width = 128;
+      this.height = 128;
+      this._pixels = new Uint8ClampedArray(128 * 128 * 4);
+      this.onload = null;
+      this.onerror = null;
+    }
+    get src() {
+      return this._src;
+    }
+    set src(val) {
+      this._src = String(val || '');
+      const b64Idx = this._src.indexOf('base64,');
+      if (b64Idx !== -1) {
+        try {
+          const sample = Buffer.from(this._src.slice(b64Idx + 7), 'base64');
+          if (sample.length >= 8 * 8 * 3) {
+            for (let y = 0; y < 128; y++) {
+              const sy = Math.floor((y * 8) / 128);
+              for (let x = 0; x < 128; x++) {
+                const sx = Math.floor((x * 8) / 128);
+                const sp = (sy * 8 + sx) * 3;
+                const dp = (y * 128 + x) * 4;
+                this._pixels[dp] = sample[sp];
+                this._pixels[dp + 1] = sample[sp + 1];
+                this._pixels[dp + 2] = sample[sp + 2];
+                this._pixels[dp + 3] = 255;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      queueMicrotask(() => {
+        if (this.onload) this.onload();
+      });
+    }
+  }
+
+  const localStorage = {
+    getItem: (k) => (localMap.has(k) ? localMap.get(k) : null),
+    setItem: (k, v) => {
+      if (options.onLocalStorageSet) options.onLocalStorageSet(k, v);
+      localMap.set(k, String(v));
+    },
+    removeItem: (k) => {
+      localMap.delete(k);
+    }
+  };
+
+  const neuralMetrics = {
+    loadCalls: 0,
+    inferCalls: 0,
+    dataCalls: 0,
+    dataSyncCalls: 0,
+    disposeCalls: 0
+  };
+  let deferNextData = false;
+  const pendingDataResolvers = [];
+
+  const streamLog = [];
+  let deferGetUserMedia = Boolean(options.deferGetUserMedia);
+  const deferredGetUserMedia = [];
+
+  function computeNeuralFeature(inputElem) {
+    const vec = new Float32Array(1280);
+    const pix = inputElem && inputElem._pixels;
+    if (!pix || pix.length === 0) return vec;
+    let sumR = 0, sumG = 0, sumB = 0, cnt = 0;
+    for (let i = 0; i < pix.length; i += 64) {
+      sumR += pix[i];
+      sumG += pix[i + 1];
+      sumB += pix[i + 2];
+      cnt++;
+    }
+    const mr = sumR / Math.max(1, cnt);
+    const mg = sumG / Math.max(1, cnt);
+    const mb = sumB / Math.max(1, cnt);
+    for (let k = 0; k < 1280; k++) {
+      const phase = (k / 1280) * Math.PI * 2;
+      vec[k] =
+        Math.sin(phase + mr * 0.025) +
+        Math.cos(phase * 2 + mg * 0.025) +
+        Math.sin(phase * 3 + mb * 0.025);
+    }
+    return vec;
+  }
+
+  function createMockNeuralGlobals() {
+    const tfObj = {
+      setBackend: async () => true,
+      ready: async () => true,
+      backend: () => null,
+      tidy: (fn) => fn(),
+      zeros: () => ({}),
+      io: {
+        listModels: async () => ({})
+      }
+    };
+    const mobilenetObj = {
+      load: async () => {
+        neuralMetrics.loadCalls++;
+        return {
+          model: { save: async () => ({}) },
+          infer: (inputElem) => {
+            neuralMetrics.inferCalls++;
+            const hasPixels = Boolean(inputElem && inputElem._pixels);
+            return {
+              data: () => {
+                neuralMetrics.dataCalls++;
+                const vec = computeNeuralFeature(inputElem);
+                if (deferNextData && hasPixels) {
+                  deferNextData = false;
+                  return new Promise((resolve) => {
+                    pendingDataResolvers.push(() => resolve(vec));
+                  });
+                }
+                return Promise.resolve(vec);
+              },
+              dataSync: () => {
+                neuralMetrics.dataSyncCalls++;
+                return computeNeuralFeature(inputElem);
+              },
+              dispose: () => {
+                neuralMetrics.disposeCalls++;
+              }
+            };
+          }
+        };
+      }
+    };
+    return { tf: tfObj, mobilenet: mobilenetObj };
+  }
+
+  const sandbox = {
+    Buffer,
+    console,
+    Math,
+    Date: MockDate,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    JSON,
+    Map,
+    Set,
+    Promise,
+    Error,
+    Float32Array,
+    Uint8Array,
+    Uint8ClampedArray,
+    Int32Array,
+    performance,
+    encodeURIComponent,
+    decodeURIComponent,
+    btoa: (str) => Buffer.from(str, 'binary').toString('base64'),
+    atob: (b64) => Buffer.from(b64, 'base64').toString('binary'),
+    setTimeout: (fn, delay) => {
+      const id = nextTimerId++;
+      timers.set(id, { id, fn, delay: Number(delay) || 0 });
+      return id;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id);
+    },
+    indexedDB: mockIndexedDB,
+    localStorage,
+    fetch: options.fetch,
+    Image: MockImage,
+    location: options.location || { protocol: 'https:', hostname: 'visionpos.local' },
+    navigator: {
+      userAgent: 'Android Test Harness',
+      mediaDevices: {
+        getUserMedia: () => {
+          const entry = {
+            id: streamLog.length + 1,
+            stopCalls: 0
+          };
+          streamLog.push(entry);
+          const streamObj = {
+            _id: entry.id,
+            getTracks: () => [
+              {
+                stop: () => {
+                  entry.stopCalls++;
+                },
+                label: 'camera2 0, facing back',
+                getCapabilities: () => ({})
+              }
+            ],
+            getVideoTracks: () => [
+              {
+                stop: () => {
+                  entry.stopCalls++;
+                },
+                label: 'camera2 0, facing back',
+                getCapabilities: () => ({})
+              }
+            ]
+          };
+          if (deferGetUserMedia) {
+            return new Promise((resolve, reject) => {
+              deferredGetUserMedia.push({
+                entry,
+                resolve: () => resolve(streamObj),
+                reject
+              });
+            });
+          }
+          return Promise.resolve(streamObj);
+        }
+      }
+    },
+    document: {
+      hidden: false,
+      activeElement: null,
+      head: {
+        appendChild: (node) => {
+          node.parentNode = {
+            removeChild: (child) => {
+              const idx = headChildren.indexOf(child);
+              if (idx >= 0) headChildren.splice(idx, 1);
+              child.parentNode = null;
+            }
+          };
+          headChildren.push(node);
+          if (node && typeof node.onerror === 'function') {
+            queueMicrotask(() => node.onerror(new Error('offline')));
+          }
+        }
+      },
+      documentElement: { clientHeight: 800, scrollHeight: 800, scrollTop: 0 },
+      body: { scrollHeight: 800, scrollTop: 0 },
+      getElementById: (id) => elements.get(id) || null,
+      querySelector: (sel) => {
+        const m = /script\[data-neural-src="([^"]+)"\]/.exec(sel || '');
+        if (m) {
+          return headChildren.find((n) => n.getAttribute && n.getAttribute('data-neural-src') === m[1]) || null;
+        }
+        return null;
+      },
+      createElement: (tag) => {
+        if (tag === 'canvas') return createMockElement('offscreen-' + Math.random(), 'CANVAS');
+        const attrs = new Map();
+        const listeners = new Map();
+        return {
+          tagName: String(tag || 'DIV').toUpperCase(),
+          setAttribute: (k, v) => attrs.set(k, String(v)),
+          getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+          removeAttribute: (k) => attrs.delete(k),
+          addEventListener: (t, fn) => {
+            if (!listeners.has(t)) listeners.set(t, []);
+            listeners.get(t).push(fn);
+          }
+        };
+      },
+      addEventListener: (type, fn) => {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      }
+    }
+  };
+
+  if (options.withNeuralModel) {
+    const mocks = createMockNeuralGlobals();
+    sandbox.tf = mocks.tf;
+    sandbox.mobilenet = mocks.mobilenet;
+  }
+
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  sandbox.addEventListener = (type, fn) => {
+    if (!windowListeners.has(type)) windowListeners.set(type, []);
+    windowListeners.get(type).push(fn);
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(ENGINE_CODE, sandbox, { filename: 'vision-engine.js' });
+  vm.runInContext(APP_CODE, sandbox, { filename: 'app.js' });
+
+  async function flushMicrotasks(rounds = 8) {
+    for (let i = 0; i < rounds; i++) {
+      await Promise.resolve();
+    }
+  }
+
+  async function boot() {
+    const domHandlers = windowListeners.get('DOMContentLoaded') || [];
+    for (const h of domHandlers) {
+      await h();
+    }
+    await flushMicrotasks(16);
+  }
+
+  async function runMatchingTimers(predicate) {
+    const matching = Array.from(timers.values()).filter(predicate);
+    for (const t of matching) {
+      if (timers.has(t.id)) {
+        timers.delete(t.id);
+        t.fn();
+        await flushMicrotasks(12);
+      }
+    }
+    return matching.length;
+  }
+
+  return {
+    sandbox,
+    elements,
+    timers,
+    localMap,
+    idbMap: idbStores.kv,
+    idbStores,
+    idbState,
+    neuralMetrics,
+    streamLog,
+    deferredGetUserMedia,
+    boot,
+    flushMicrotasks,
+    runMatchingTimers,
+    advanceTime: (ms) => {
+      timeOffsetMs += Number(ms) || 0;
+    },
+    attachMockNeuralModels: () => {
+      const mocks = createMockNeuralGlobals();
+      sandbox.tf = mocks.tf;
+      sandbox.mobilenet = mocks.mobilenet;
+    },
+    setDeferNextNeuralData: (val) => {
+      deferNextData = Boolean(val);
+    },
+    setDeferGetUserMedia: (val) => {
+      deferGetUserMedia = Boolean(val);
+    },
+    resolveGetUserMediaAt: async (index) => {
+      const item = deferredGetUserMedia[index];
+      if (item && item.resolve) {
+        item.resolve();
+      }
+      await flushMicrotasks(16);
+    },
+    resolvePendingNeuralData: async () => {
+      while (pendingDataResolvers.length > 0) {
+        const fn = pendingDataResolvers.shift();
+        fn();
+      }
+      await flushMicrotasks(12);
+    },
+    dispatchWindowEvent: async (type) => {
+      const list = windowListeners.get(type) || [];
+      for (const fn of list) fn({ type });
+      await flushMicrotasks(16);
+    },
+    dispatchDocEvent: async (type) => {
+      const list = docListeners.get(type) || [];
+      for (const fn of list) fn({ type });
+      await flushMicrotasks(16);
+    },
+    setCameraPattern: (patternId) => {
+      paintScenePattern(elements.get('camera-video')._pixels, 640, 480, patternId);
+    }
+  };
+}
+
+describe('app.js Phase 1 & Phase 2 suite', () => {
+  it('1. New and edited products persist neuralDescriptors, photoDescriptorSlots, photoNeuralSlots, and v5 without _f32* leaks while splitting high-res media to IDB', async () => {
+    const h = createHarness({ withNeuralModel: true, initialPattern: 'coffee' });
+    await h.boot();
+
+    // Click 📸 拍照 on scan tab (captures slot 0 & opens form tab)
+    h.elements.get('btn-jump-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(12);
+
+    // Capture a second angle in slot 1
+    h.setCameraPattern('matcha');
+    h.elements.get('btn-capture-frame').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(12);
+
+    // Fill required fields and save
+    h.elements.get('reg-name').value = '精品拿鐵豆';
+    h.elements.get('reg-price').value = '480';
+    h.elements.get('reg-stock').value = '12';
+    h.elements.get('reg-expiry').value = '2027-06-01';
+    h.elements.get('reg-cost').value = '250';
+    h.elements.get('reg-category').value = '咖啡';
+
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    await h.flushMicrotasks(16);
+
+    const rawStored = h.localMap.get('vision_pos_edge_store_v1');
+    assert.ok(rawStored);
+    assert.equal(rawStored.includes('_f32Neural'), false);
+    assert.equal(rawStored.includes('_f32Descs'), false);
+
+    const saved = JSON.parse(rawStored).products[0];
+    assert.equal(saved.name, '精品拿鐵豆');
+    assert.equal(saved.descriptorVersion, 5);
+    assert.equal(saved.neuralDescriptors.length, 2);
+    assert.ok(saved.neuralDescriptors[0].startsWith('N2:'));
+    assert.equal(saved.photoFullSlots, undefined);
+    assert.equal(saved.photoDescriptorSlots.filter(Boolean).length, 2);
+    assert.equal(saved.photoNeuralSlots.filter(Boolean).length, 2);
+
+    const idbProd = h.idbStores.products.get(saved.id);
+    assert.ok(idbProd);
+    assert.equal(idbProd.photoFullSlots, undefined);
+    assert.equal(idbProd.descriptorVersion, 5);
+
+    const idbMedia = h.idbStores.media.get(saved.id);
+    assert.ok(idbMedia && Array.isArray(idbMedia.photoFullSlots));
+    assert.equal(idbMedia.photoFullSlots.filter(Boolean).length, 2);
+
+    // Run scan so recognized card binds, then long-press (500ms) -> 編輯 -> save again
+    await h.runMatchingTimers((t) => t.delay === 0);
+    h.elements.get('recognized-product-card').dispatchEvent({ type: 'mousedown', button: 0, clientX: 10, clientY: 10 });
+    await h.runMatchingTimers((t) => t.delay === 500);
+    h.elements.get('btn-ctx-edit').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(12);
+
+    h.elements.get('reg-name').value = '精品拿鐵豆(改)';
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    await h.flushMicrotasks(16);
+
+    const updated = JSON.parse(h.localMap.get('vision_pos_edge_store_v1')).products[0];
+    assert.equal(updated.name, '精品拿鐵豆(改)');
+    assert.equal(updated.descriptorVersion, 5);
+    assert.equal(updated.neuralDescriptors.length, 2);
+    assert.equal(updated.photoDescriptorSlots.filter(Boolean).length, 2);
+    assert.equal(updated.photoNeuralSlots.filter(Boolean).length, 2);
+
+    const updatedMedia = h.idbStores.media.get(saved.id);
+    assert.ok(updatedMedia && updatedMedia.photoFullSlots.filter(Boolean).length === 2);
+    assert.equal(h.neuralMetrics.dataSyncCalls, 0);
+  });
+
+  it('2. Editing legacy product and deleting or adding photos preserves existing CCVD descriptors across slots', async () => {
+    const h0 = createHarness({ withNeuralModel: false, initialPattern: 'coffee' });
+    const ve = h0.sandbox.VisionEngine;
+    const legacyDescs = [];
+    for (let i = 0; i < 12; i++) {
+      const vec = new Float32Array(ve.DESCRIPTOR_DIM);
+      vec[i * 3] = 1.0;
+      vec[i * 3 + 1] = 0.5;
+      legacyDescs.push(ve.packDescriptorInt8(vec));
+    }
+
+    // Seed matching coffee pattern descriptor in slot 0 so scan matches the legacy product immediately
+    const camEl = h0.elements.get('camera-video');
+    const sig = ve.captureFrameSignature(camEl, { sx: 171, sy: 91, sw: 298, sh: 298 }, true);
+    legacyDescs[0] = sig.descriptor;
+
+    const localMap = new Map();
+    localMap.set(
+      'vision_pos_edge_store_v1',
+      JSON.stringify({
+        updatedAt: Date.now(),
+        products: [
+          {
+            id: 'legacy-1',
+            name: '舊版三圖商品',
+            price: 199,
+            cost: 90,
+            stock: 8,
+            expiryDate: '2027-01-01',
+            category: '測試',
+            thumbnail: 'data:image/webp;base64,AAAA',
+            photoSlots: ['data:image/webp;base64,AAA1', 'data:image/webp;base64,AAA2', 'data:image/webp;base64,AAA3', null, null, null, null, null, null, null],
+            descriptors: legacyDescs,
+            isCameraRegistered: true
+          }
+        ]
+      })
+    );
+
+    const h = createHarness({ withNeuralModel: false, initialPattern: 'coffee', localMap });
+    await h.boot();
+    await h.runMatchingTimers((t) => t.delay === 0);
+
+    // Open edit via long-press on recognized product card
+    assert.equal(h.elements.get('recognized-product-card').classList.contains('hidden'), false);
+    h.elements.get('recognized-product-card').dispatchEvent({ type: 'mousedown', button: 0, clientX: 10, clientY: 10 });
+    await h.runMatchingTimers((t) => t.delay === 500);
+    h.elements.get('btn-ctx-edit').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+
+    // Delete slot 0 via 500ms long press + confirm
+    h.elements.get('reg-slot-0').dispatchEvent({ type: 'mousedown', button: 0, clientX: 5, clientY: 5 });
+    await h.runMatchingTimers((t) => t.delay === 500);
+    h.elements.get('btn-confirm-delete').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+
+    // Save edited product: slots 1 & 2 (8 remaining descriptors) must NOT be wiped or truncated to 4
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    await h.flushMicrotasks(12);
+
+    const saved = JSON.parse(h.localMap.get('vision_pos_edge_store_v1')).products[0];
+    assert.equal(saved.descriptors.length, 8);
+  });
+
+  it('3. Startup upgrade converts products to CCVD v5 + MobileNetV2 without ReferenceError and persists to IDB v2', async () => {
+    const h0 = createHarness({ withNeuralModel: true, initialPattern: 'matcha' });
+    const camEl = h0.elements.get('camera-video');
+    const sig = h0.sandbox.VisionEngine.captureFrameSignature(camEl, { sx: 171, sy: 91, sw: 298, sh: 298 }, true);
+
+    const c = h0.sandbox.document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    c.getContext('2d').drawImage(camEl, 171, 91, 298, 298, 0, 0, 128, 128);
+    const thumbUrl = c.toDataURL('image/webp', 0.6);
+
+    const localMap = new Map();
+    localMap.set(
+      'vision_pos_edge_store_v1',
+      JSON.stringify({
+        updatedAt: Date.now(),
+        products: [
+          {
+            id: 'upgrade-1',
+            name: '待升級抹茶粉',
+            price: 650,
+            cost: 380,
+            stock: 20,
+            expiryDate: '2027-08-01',
+            category: '茶飲',
+            thumbnail: thumbUrl,
+            photoSlots: [thumbUrl, null, null, null, null, null, null, null, null, null],
+            descriptors: sig.augmentedDescriptors,
+            descriptorVersion: 4,
+            isCameraRegistered: true
+          }
+        ]
+      })
+    );
+
+    const h = createHarness({ withNeuralModel: true, initialPattern: 'matcha', localMap });
+    await h.boot();
+    await h.flushMicrotasks(30);
+
+    const upgraded = JSON.parse(h.localMap.get('vision_pos_edge_store_v1')).products[0];
+    assert.equal(upgraded.descriptorVersion, 5);
+    assert.ok(Array.isArray(upgraded.neuralDescriptors) && upgraded.neuralDescriptors.length === 1);
+    assert.ok(upgraded.neuralDescriptors[0].startsWith('N2:'));
+    assert.ok(Array.isArray(upgraded.photoNeuralSlots) && upgraded.photoNeuralSlots[0] === upgraded.neuralDescriptors[0]);
+
+    const idbProd = h.idbStores.products.get('upgrade-1');
+    assert.ok(idbProd);
+    assert.equal(idbProd.descriptorVersion, 5);
+    assert.equal(idbProd.neuralDescriptors.length, 1);
+  });
+
+  it('4. Switching away from scan tab cancels and halts background recognition scheduling', async () => {
+    const h = createHarness({ withNeuralModel: false, initialPattern: 'coffee' });
+    await h.boot();
+
+    assert.ok(h.timers.size > 0, 'Expected recognition timer scheduled on scan tab');
+    await h.runMatchingTimers((t) => t.delay === 0);
+    assert.ok(
+      Array.from(h.timers.values()).some((t) => t.delay === 55 || t.delay === 400),
+      'Expected continuous loop timer on scan tab'
+    );
+
+    h.elements.get('tab-btn-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+    assert.equal(h.timers.size, 0, 'Expected no recognition timers while on register tab');
+
+    h.elements.get('btn-jump-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+    assert.equal(h.timers.size, 0, 'Expected no recognition timers while on form tab');
+
+    h.elements.get('tab-btn-scan').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+    assert.equal(h.timers.size, 0, 'Expected no recognition timers after returning to register tab');
+
+    h.elements.get('tab-btn-scan').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+    assert.ok(h.timers.size > 0, 'Expected recognition timer to resume on scan tab');
+  });
+
+  it('5. Neural-ready engine asynchronously recognizes or falls back to CCVD without calling dataSync()', async () => {
+    const h0 = createHarness({ withNeuralModel: true, initialPattern: 'coffee' });
+    const ve = h0.sandbox.VisionEngine;
+    await ve.initNeuralEngine();
+
+    const camEl = h0.elements.get('camera-video');
+    const roi = { sx: 171, sy: 91, sw: 298, sh: 298 };
+    const coffeeSig = ve.captureFrameSignature(camEl, roi, true);
+    const coffeeNeural = await ve.extractNeuralEmbeddingAsync(camEl, roi, true);
+
+    h0.setCameraPattern('berry');
+    const berrySig = ve.captureFrameSignature(camEl, roi, true);
+
+    const localMap = new Map();
+    localMap.set(
+      'vision_pos_edge_store_v1',
+      JSON.stringify({
+        updatedAt: Date.now(),
+        products: [
+          {
+            id: 'prod-coffee',
+            name: '神經咖啡豆',
+            price: 480,
+            cost: 200,
+            stock: 10,
+            expiryDate: '2027-01-01',
+            category: '咖啡',
+            thumbnail: coffeeSig.thumbnail,
+            descriptors: coffeeSig.augmentedDescriptors,
+            descriptorVersion: 5,
+            neuralDescriptors: [coffeeNeural],
+            isCameraRegistered: true
+          },
+          {
+            id: 'prod-berry-ccvd-only',
+            name: '純CCVD莓果乾',
+            price: 220,
+            cost: 100,
+            stock: 15,
+            expiryDate: '2027-02-01',
+            category: '零食',
+            thumbnail: '',
+            descriptors: berrySig.augmentedDescriptors,
+            descriptorVersion: 5,
+            isCameraRegistered: true
+          }
+        ]
+      })
+    );
+
+    const h = createHarness({ withNeuralModel: true, initialPattern: 'berry', localMap });
+    await h.boot();
+    await h.runMatchingTimers((t) => t.delay === 0);
+    await h.runMatchingTimers((t) => t.delay === 55);
+
+    assert.equal(h.elements.get('recognized-product-card').classList.contains('hidden'), false);
+    assert.equal(h.elements.get('rec-name').textContent, '純CCVD莓果乾');
+    assert.equal(h.neuralMetrics.dataSyncCalls, 0);
+    assert.ok(h.neuralMetrics.dataCalls > 0);
+  });
+
+  it('6. QuotaExceededError falls back to pointer-only localStorage while IndexedDB v2 retains full products & media across reboot', async () => {
+    const localMap = new Map();
+    const idbStores = { kv: new Map(), products: new Map(), media: new Map() };
+    const idbState = { version: 2 };
+    let throwOnProducts = true;
+
+    const h = createHarness({
+      withNeuralModel: false,
+      initialPattern: 'matcha',
+      localMap,
+      idbStores,
+      idbState,
+      onLocalStorageSet: (_k, v) => {
+        if (throwOnProducts && v.includes('"products"')) {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+      }
+    });
+    await h.boot();
+
+    h.elements.get('btn-jump-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+
+    h.elements.get('reg-name').value = '配額保護商品';
+    h.elements.get('reg-price').value = '300';
+    h.elements.get('reg-stock').value = '5';
+    h.elements.get('reg-expiry').value = '2027-03-01';
+    h.elements.get('reg-cost').value = '150';
+    h.elements.get('reg-category').value = '測試';
+
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    await h.flushMicrotasks(16);
+
+    const pointerParsed = JSON.parse(localMap.get('vision_pos_edge_store_v1'));
+    assert.equal(pointerParsed.storageEngine, 'idb_v2');
+    assert.equal(pointerParsed.count, 1);
+    assert.equal(pointerParsed.products, undefined);
+
+    assert.equal(idbStores.products.size, 1);
+    const savedProd = Array.from(idbStores.products.values())[0];
+    assert.equal(savedProd.name, '配額保護商品');
+    assert.equal(savedProd.photoFullSlots, undefined);
+
+    const savedMedia = idbStores.media.get(savedProd.id);
+    assert.ok(savedMedia && Array.isArray(savedMedia.photoFullSlots) && savedMedia.photoFullSlots[0]);
+
+    // Reboot fresh instance sharing localMap + idbStores + idbState
+    throwOnProducts = false;
+    const h2 = createHarness({
+      withNeuralModel: false,
+      initialPattern: 'matcha',
+      localMap,
+      idbStores,
+      idbState
+    });
+    await h2.boot();
+    await h2.runMatchingTimers((t) => t.delay === 0);
+
+    assert.equal(h2.elements.get('recognized-product-card').classList.contains('hidden'), false);
+    h2.elements.get('recognized-product-card').dispatchEvent({ type: 'mousedown', button: 0, clientX: 10, clientY: 10 });
+    await h2.runMatchingTimers((t) => t.delay === 500);
+    h2.elements.get('btn-ctx-edit').dispatchEvent({ type: 'click' });
+    await h2.flushMicrotasks(12);
+    h2.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    await h2.flushMicrotasks(16);
+
+    const preservedMedia = idbStores.media.get(savedProd.id);
+    assert.ok(preservedMedia && preservedMedia.photoFullSlots[0], 'Expected photoFullSlots preserved in IDB media after edit');
+    const localAfterRecovery = JSON.parse(localMap.get('vision_pos_edge_store_v1'));
+    assert.equal(localAfterRecovery.products.length, 1);
+    assert.equal(localAfterRecovery.products[0].photoFullSlots, undefined);
+  });
+
+  it('7. Migrates legacy IndexedDB v1 kv snapshot into v2 split stores and hydrates high-res media during edit', async () => {
+    const h0 = createHarness({ withNeuralModel: false, initialPattern: 'coffee' });
+    const camEl = h0.elements.get('camera-video');
+    const sig = h0.sandbox.VisionEngine.captureFrameSignature(camEl, { sx: 171, sy: 91, sw: 298, sh: 298 }, true);
+
+    const c = h0.sandbox.document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    c.getContext('2d').drawImage(camEl, 171, 91, 298, 298, 0, 0, 128, 128);
+    const thumbUrl = c.toDataURL('image/webp', 0.6);
+    const fullDataUrl = 'data:image/jpeg;base64,' + 'Q'.repeat(120);
+
+    const idbStores = {
+      kv: new Map([
+        [
+          'store',
+          {
+            updatedAt: 5000,
+            products: [
+              {
+                id: 'mig-1',
+                name: '舊庫v1商品',
+                price: 250,
+                cost: 120,
+                stock: 5,
+                expiryDate: '2027-05-01',
+                category: '飲料',
+                thumbnail: thumbUrl,
+                photoSlots: [thumbUrl, null, null, null, null, null, null, null, null, null],
+                photoFullSlots: [fullDataUrl, null, null, null, null, null, null, null, null, null],
+                descriptors: sig.augmentedDescriptors,
+                descriptorVersion: 5,
+                isCameraRegistered: true
+              }
+            ]
+          }
+        ]
+      ]),
+      products: new Map(),
+      media: new Map()
+    };
+
+    const h = createHarness({
+      withNeuralModel: false,
+      initialPattern: 'coffee',
+      idbStores,
+      initialIdbVersion: 1
+    });
+    await h.boot();
+
+    assert.equal(h.idbState.version, 2);
+    assert.equal(idbStores.kv.get('meta').schemaVersion, 2);
+    const migProd = idbStores.products.get('mig-1');
+    assert.ok(migProd);
+    assert.equal(migProd.photoFullSlots, undefined);
+    const migMedia = idbStores.media.get('mig-1');
+    assert.ok(migMedia && migMedia.photoFullSlots[0] === fullDataUrl);
+
+    await h.runMatchingTimers((t) => t.delay === 0);
+    h.elements.get('recognized-product-card').dispatchEvent({ type: 'mousedown', button: 0, clientX: 10, clientY: 10 });
+    await h.runMatchingTimers((t) => t.delay === 500);
+    h.elements.get('btn-ctx-edit').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(12);
+
+    h.elements.get('reg-price').value = '280';
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    await h.flushMicrotasks(16);
+
+    assert.equal(idbStores.products.get('mig-1').price, 280);
+    assert.equal(idbStores.media.get('mig-1').photoFullSlots[0], fullDataUrl);
+  });
+
+  it('8. O(1) product delete removes both product metadata and media without touching sibling products', async () => {
+    const h0 = createHarness({ withNeuralModel: false, initialPattern: 'coffee' });
+    const camEl = h0.elements.get('camera-video');
+    const coffeeSig = h0.sandbox.VisionEngine.captureFrameSignature(camEl, { sx: 171, sy: 91, sw: 298, sh: 298 }, true);
+
+    const idbStores = {
+      kv: new Map([['meta', { updatedAt: 1000, schemaVersion: 2 }]]),
+      products: new Map([
+        [
+          'del-1',
+          {
+            id: 'del-1',
+            name: '待刪除咖啡',
+            price: 180,
+            cost: 90,
+            stock: 4,
+            expiryDate: '2027-01-01',
+            category: '咖啡',
+            thumbnail: '',
+            photoSlots: ['data:image/webp;base64,AAA1'],
+            descriptors: coffeeSig.augmentedDescriptors,
+            descriptorVersion: 5,
+            isCameraRegistered: true,
+            updatedAt: 2000
+          }
+        ],
+        [
+          'keep-2',
+          {
+            id: 'keep-2',
+            name: '保留商品',
+            price: 320,
+            cost: 160,
+            stock: 9,
+            expiryDate: '2027-09-01',
+            category: '茶飲',
+            thumbnail: '',
+            photoSlots: ['data:image/webp;base64,BBB1'],
+            descriptors: [],
+            descriptorVersion: 5,
+            isCameraRegistered: true,
+            updatedAt: 1500
+          }
+        ]
+      ]),
+      media: new Map([
+        ['del-1', { productId: 'del-1', photoFullSlots: ['full-del-1'] }],
+        ['keep-2', { productId: 'keep-2', photoFullSlots: ['full-keep-2'] }]
+      ])
+    };
+
+    const h = createHarness({
+      withNeuralModel: false,
+      initialPattern: 'coffee',
+      idbStores,
+      initialIdbVersion: 2
+    });
+    await h.boot();
+    await h.runMatchingTimers((t) => t.delay === 0);
+
+    assert.equal(h.elements.get('rec-name').textContent, '待刪除咖啡');
+    h.elements.get('recognized-product-card').dispatchEvent({ type: 'mousedown', button: 0, clientX: 10, clientY: 10 });
+    await h.runMatchingTimers((t) => t.delay === 500);
+    h.elements.get('btn-ctx-delete').dispatchEvent({ type: 'click' });
+    h.elements.get('btn-confirm-delete').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(16);
+
+    assert.equal(idbStores.products.has('del-1'), false);
+    assert.equal(idbStores.media.has('del-1'), false);
+    assert.equal(idbStores.products.has('keep-2'), true);
+    assert.equal(idbStores.media.get('keep-2').photoFullSlots[0], 'full-keep-2');
+  });
+
+  it('9. Async neural scan throttles within 260ms, discards late results after tab switch, and resets neuralInFlight', async () => {
+    const h0 = createHarness({ withNeuralModel: true, initialPattern: 'matcha' });
+    const ve = h0.sandbox.VisionEngine;
+    await ve.initNeuralEngine();
+
+    const camEl = h0.elements.get('camera-video');
+    const roi = { sx: 171, sy: 91, sw: 298, sh: 298 };
+    const matchaSig = ve.captureFrameSignature(camEl, roi, true);
+    const matchaNeural = await ve.extractNeuralEmbeddingAsync(camEl, roi, true);
+
+    const idbStores = {
+      kv: new Map([['meta', { updatedAt: 1000, schemaVersion: 2 }]]),
+      products: new Map([
+        [
+          'n-matcha',
+          {
+            id: 'n-matcha',
+            name: '非同步抹茶商品',
+            price: 650,
+            cost: 350,
+            stock: 10,
+            expiryDate: '2027-07-01',
+            category: '茶飲',
+            thumbnail: matchaSig.thumbnail,
+            descriptors: matchaSig.augmentedDescriptors,
+            descriptorVersion: 5,
+            neuralDescriptors: [matchaNeural],
+            isCameraRegistered: true,
+            updatedAt: 1000
+          }
+        ]
+      ]),
+      media: new Map()
+    };
+
+    // Start looking at coffee (no match), so card stays hidden
+    const h = createHarness({
+      withNeuralModel: true,
+      initialPattern: 'coffee',
+      idbStores,
+      initialIdbVersion: 2
+    });
+    await h.boot();
+    const baseInfers = h.neuralMetrics.inferCalls;
+
+    // Tick 1: forceEval -> runs neural infer #1
+    await h.runMatchingTimers((t) => t.delay === 0);
+    assert.equal(h.neuralMetrics.inferCalls, baseInfers + 1);
+    assert.equal(h.neuralMetrics.dataSyncCalls, 0);
+    assert.equal(h.elements.get('recognized-product-card').classList.contains('hidden'), true);
+
+    // Tick 2 within 260ms throttle -> must NOT run another MobileNet infer
+    await h.runMatchingTimers((t) => t.delay === 55);
+    assert.equal(h.neuralMetrics.inferCalls, baseInfers + 1);
+
+    // Advance clock past 260ms, point camera at matcha, defer emb.data(), launch Tick 3
+    h.advanceTime(300);
+    h.setCameraPattern('matcha');
+    h.setDeferNextNeuralData(true);
+    await h.runMatchingTimers((t) => t.delay === 55);
+    assert.equal(h.neuralMetrics.inferCalls, baseInfers + 2);
+
+    // Switch away to register tab BEFORE deferred emb.data() resolves
+    h.elements.get('tab-btn-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(8);
+    await h.resolvePendingNeuralData();
+
+    // Result must be discarded while off scan tab
+    assert.equal(h.elements.get('recognized-product-card').classList.contains('hidden'), true);
+    assert.notEqual(h.elements.get('rec-name').textContent, '非同步抹茶商品');
+
+    // Return to scan tab and advance >260ms -> neuralInFlight must be clear so new tick matches cleanly
+    h.advanceTime(300);
+    h.elements.get('tab-btn-scan').dispatchEvent({ type: 'click' });
+    await h.runMatchingTimers((t) => t.delay === 0);
+    assert.equal(h.neuralMetrics.inferCalls, baseInfers + 3);
+    assert.equal(h.elements.get('recognized-product-card').classList.contains('hidden'), false);
+    assert.equal(h.elements.get('rec-name').textContent, '非同步抹茶商品');
+  });
+
+  it('10. Retries neural engine initialization and upgrades existing catalog when online event fires', async () => {
+    const h0 = createHarness({ withNeuralModel: false, initialPattern: 'matcha' });
+    const camEl = h0.elements.get('camera-video');
+    const matchaSig = h0.sandbox.VisionEngine.captureFrameSignature(camEl, { sx: 171, sy: 91, sw: 298, sh: 298 }, true);
+
+    const c = h0.sandbox.document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    c.getContext('2d').drawImage(camEl, 171, 91, 298, 298, 0, 0, 128, 128);
+    const thumbUrl = c.toDataURL('image/webp', 0.6);
+
+    const idbStores = {
+      kv: new Map([['meta', { updatedAt: 1000, schemaVersion: 2 }]]),
+      products: new Map([
+        [
+          'off-1',
+          {
+            id: 'off-1',
+            name: '離線待補升級茶飲',
+            price: 420,
+            cost: 210,
+            stock: 6,
+            expiryDate: '2027-10-01',
+            category: '茶飲',
+            thumbnail: thumbUrl,
+            photoSlots: [thumbUrl, null, null, null, null, null, null, null, null, null],
+            descriptors: matchaSig.augmentedDescriptors,
+            descriptorVersion: 5,
+            isCameraRegistered: true,
+            updatedAt: 1000
+          }
+        ]
+      ]),
+      media: new Map()
+    };
+
+    const h = createHarness({
+      withNeuralModel: false,
+      initialPattern: 'matcha',
+      idbStores,
+      initialIdbVersion: 2
+    });
+    await h.boot();
+
+    assert.equal(h.sandbox.VisionEngine.isNeuralReady(), false);
+    assert.equal(h.sandbox.VisionEngine.getNeuralStatus(), 'offline');
+    assert.equal(idbStores.products.get('off-1').neuralDescriptors, undefined);
+
+    // Network recovers -> attach mock TFJS/MobileNet and fire online event
+    h.attachMockNeuralModels();
+    await h.dispatchWindowEvent('online');
+    await h.flushMicrotasks(40);
+
+    assert.equal(h.sandbox.VisionEngine.isNeuralReady(), true);
+    assert.equal(h.sandbox.VisionEngine.getNeuralStatus(), 'ready');
+    const upgradedOff = idbStores.products.get('off-1');
+    assert.ok(Array.isArray(upgradedOff.neuralDescriptors) && upgradedOff.neuralDescriptors.length === 1);
+    assert.ok(upgradedOff.neuralDescriptors[0].startsWith('N2:'));
+  });
+
+  it('11. Lazy inventory rendering skips off-tab DOM updates and sanitizes unsafe image URLs and quotes', async () => {
+    const idbStores = {
+      kv: new Map([['meta', { updatedAt: 1000, schemaVersion: 2 }]]),
+      products: new Map([
+        [
+          'xss-1',
+          {
+            id: 'xss-1',
+            name: `<script>'xss'</script>`,
+            price: 100,
+            cost: 50,
+            stock: 3,
+            expiryDate: '2027-01-01',
+            category: '測試',
+            thumbnail: 'javascript:alert(1)',
+            descriptors: [],
+            descriptorVersion: 5,
+            isCameraRegistered: true,
+            updatedAt: 1000
+          }
+        ]
+      ]),
+      media: new Map()
+    };
+
+    const h = createHarness({
+      withNeuralModel: false,
+      initialPattern: 'coffee',
+      idbStores,
+      initialIdbVersion: 2
+    });
+    await h.boot();
+
+    // Must remain empty while on 'scan' tab (lazy defer)
+    assert.equal(h.elements.get('inventory-cards-list').innerHTML, '');
+
+    // Switching to 'register' tab renders with lazy img + escaped apostrophe + sanitized fallback image src
+    h.elements.get('tab-btn-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+
+    const listHtml = h.elements.get('inventory-cards-list').innerHTML;
+    assert.ok(listHtml.includes('loading="lazy"'), 'Expected lazy-loaded thumbnail images');
+    assert.ok(listHtml.includes('&lt;script&gt;&#39;xss&#39;&lt;/script&gt;'), 'Expected single quotes & HTML escaped');
+    assert.equal(listHtml.includes('javascript:alert(1)'), false, 'Expected unsafe image URL to be stripped');
+    assert.ok(listHtml.includes('data:image/svg+xml'), 'Expected safe fallback thumbnail data URI');
+  });
+
+  it('12. Offline outbox coalesces duplicate IDs, strips heavy media under QuotaExceededError via IDB mirror, and replays on online', async () => {
+    const localMap = new Map();
+    let onlineMode = false;
+    const postCalls = [];
+
+    const mockFetch = async (url, init = {}) => {
+      if (!onlineMode) {
+        if (String(url).includes('/api/state')) {
+          return { ok: true, json: async () => ({ ok: true, products: [] }) };
+        }
+        throw new Error('offline');
+      }
+      if (String(url).includes('/api/products') && init.method === 'POST') {
+        const parsed = JSON.parse(init.body || '{}');
+        postCalls.push(parsed);
+        return { ok: true, status: 201, json: async () => ({ ok: true, product: parsed }) };
+      }
+      return { ok: true, json: async () => ({ ok: true, products: [] }) };
+    };
+
+    const h = createHarness({
+      withNeuralModel: false,
+      initialPattern: 'coffee',
+      localMap,
+      location: { protocol: 'http:', hostname: '127.0.0.1' },
+      fetch: mockFetch,
+      onLocalStorageSet: (k, v) => {
+        if (k === 'vision_pos_outbox_v1' && v.includes('photoFullSlots')) {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+      }
+    });
+    await h.boot();
+
+    // 1. Offline create
+    h.elements.get('btn-jump-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+    h.elements.get('reg-name').value = '離線隊列商品';
+    h.elements.get('reg-price').value = '150';
+    h.elements.get('reg-stock').value = '5';
+    h.elements.get('reg-expiry').value = '2027-06-01';
+    h.elements.get('reg-cost').value = '80';
+    h.elements.get('reg-category').value = '飲料';
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    await h.flushMicrotasks(16);
+
+    // 2. Offline edit same product -> should coalesce into 1 outbox op
+    h.elements.get('recognized-product-card').dispatchEvent({ type: 'mousedown', button: 0, clientX: 10, clientY: 10 });
+    await h.runMatchingTimers((t) => t.delay === 500);
+    h.elements.get('btn-ctx-edit').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(12);
+    h.elements.get('reg-name').value = '離線隊列商品(修)';
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    await h.flushMicrotasks(16);
+
+    const localOutbox = JSON.parse(localMap.get('vision_pos_outbox_v1'));
+    assert.equal(localOutbox.length, 1);
+    assert.equal(localOutbox[0].payload.name, '離線隊列商品(修)');
+    assert.equal(localOutbox[0].payload.photoFullSlots, undefined);
+
+    const idbOutbox = h.idbStores.kv.get('outbox');
+    assert.ok(Array.isArray(idbOutbox) && idbOutbox.length === 1);
+    assert.ok(Array.isArray(idbOutbox[0].payload.photoFullSlots));
+
+    // 3. Reconnect -> online event replays coalesced queue and clears both localStorage & IDB outbox
+    onlineMode = true;
+    await h.dispatchWindowEvent('online');
+    await h.flushMicrotasks(24);
+
+    assert.equal(postCalls.length, 1);
+    assert.equal(postCalls[0].name, '離線隊列商品(修)');
+    assert.equal(localMap.has('vision_pos_outbox_v1'), false);
+    assert.deepEqual(h.idbStores.kv.get('outbox'), []);
+  });
+
+  it('13. Double-submit lock prevents duplicate product creation when submit is triggered twice rapidly', async () => {
+    const h = createHarness({ withNeuralModel: true, initialPattern: 'coffee' });
+    await h.boot();
+
+    h.elements.get('btn-jump-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(12);
+
+    h.setCameraPattern('matcha');
+    h.setDeferNextNeuralData(true);
+    h.elements.get('btn-capture-frame').dispatchEvent({ type: 'click' });
+
+    h.elements.get('reg-name').value = '防連點商品';
+    h.elements.get('reg-price').value = '200';
+    h.elements.get('reg-stock').value = '10';
+    h.elements.get('reg-expiry').value = '2027-08-01';
+    h.elements.get('reg-cost').value = '100';
+    h.elements.get('reg-category').value = '測試';
+
+    // Dispatch two submits synchronously before async neural extraction finishes
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+
+    await h.resolvePendingNeuralData();
+    await h.flushMicrotasks(20);
+
+    assert.equal(h.idbStores.products.size, 1);
+    const onlyProd = Array.from(h.idbStores.products.values())[0];
+    assert.equal(onlyProd.name, '防連點商品');
+  });
+
+  it('14. startWebcamStream sequence guard stops superseded streams and pagehide stops active camera tracks', async () => {
+    const h = createHarness({ withNeuralModel: false, initialPattern: 'coffee' });
+    await h.boot();
+
+    // Boot stream (#0) is active
+    assert.equal(h.streamLog.length, 1);
+    assert.equal(h.streamLog[0].stopCalls, 0);
+
+    // Background release stops boot stream cleanly
+    h.sandbox.document.hidden = true;
+    await h.dispatchDocEvent('visibilitychange');
+    await h.runMatchingTimers((t) => t.delay === 10000);
+    assert.ok(h.streamLog[0].stopCalls >= 1);
+
+    // Trigger two overlapping camera starts while getUserMedia is deferred
+    h.setDeferGetUserMedia(true);
+    h.sandbox.document.hidden = false;
+    await h.dispatchDocEvent('visibilitychange'); // starts getUserMedia #1 (streamLog[1])
+    h.elements.get('tab-btn-scan').dispatchEvent({ type: 'click' }); // starts getUserMedia #2 (streamLog[2])
+    await h.flushMicrotasks(4);
+
+    assert.equal(h.deferredGetUserMedia.length, 2);
+
+    // Resolve the newer request (#2) first -> becomes active stream
+    await h.resolveGetUserMediaAt(1);
+    assert.equal(h.streamLog[2].stopCalls, 0);
+
+    // Resolve the stale request (#1) second -> sequence guard must stop its tracks immediately
+    await h.resolveGetUserMediaAt(0);
+    assert.ok(h.streamLog[1].stopCalls >= 1, 'Expected superseded camera stream tracks to be stopped immediately');
+    assert.equal(h.streamLog[2].stopCalls, 0, 'Expected newer active camera stream to remain alive');
+
+    // Firing pagehide tears down the active stream and stops its tracks
+    await h.dispatchWindowEvent('pagehide');
+    assert.ok(h.streamLog[2].stopCalls >= 1, 'Expected pagehide to stop active camera tracks');
+  });
+});

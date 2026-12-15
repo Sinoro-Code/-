@@ -38,6 +38,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,13 +55,45 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int REQ_CAMERA_PERMISSION = 1001;
     private static final int REQ_FILE_CHOOSER = 1002;
-    private static final String APP_URL = "https://visionpos.local/index.html?v=382";
+    private static final String APP_URL = "https://visionpos.local/index.html?v=390";
 
     private WebView webView;
     private PermissionRequest pendingWebPermission;
+    private String[] pendingWebPermissionResources;
     private ValueCallback<Uri[]> filePathCallback;
     private Uri pendingCameraCaptureUri;
     private File pendingCameraCaptureFile;
+
+    private boolean isTrustedAppUri(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (scheme == null || host == null) return false;
+        if ("visionpos.local".equalsIgnoreCase(host)) {
+            return "https".equalsIgnoreCase(scheme);
+        }
+        if ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host)) {
+            return "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
+        }
+        return false;
+    }
+
+    private boolean handleExternalNavigation(Uri uri) {
+        if (isTrustedAppUri(uri)) {
+            return false;
+        }
+        if (uri != null) {
+            String scheme = uri.getScheme();
+            if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                try {
+                    Intent externalIntent = new Intent(Intent.ACTION_VIEW, uri);
+                    startActivity(externalIntent);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return true;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -83,9 +116,8 @@ public class MainActivity extends Activity {
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
         configureWebView(webView);
-        // Clear disk/RAM HTTP cache so APK updates always load the latest bundled HTML/JS/CSS
-        // (localStorage and IndexedDB merchant inventory data remain 100% intact)
-        webView.clearCache(true);
+        // openBundledAppResponse() already sets Cache-Control: no-store on app-bundle.html, so
+        // keeping WebView HTTP cache lets offline ML scripts/models persist across APK launches.
 
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -166,7 +198,7 @@ public class MainActivity extends Activity {
         settings.setUseWideViewPort(true);
         settings.setSupportZoom(false);
         settings.setTextZoom(100);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         }
@@ -174,6 +206,17 @@ public class MainActivity extends Activity {
         wv.addJavascriptInterface(new AndroidBridge(), "VisionPOSAndroid");
 
         wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return handleExternalNavigation(request != null ? request.getUrl() : null);
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleExternalNavigation(url != null ? Uri.parse(url) : null);
+            }
+
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 WebResourceResponse bundled = openBundledAppResponse(request != null ? request.getUrl() : null);
@@ -200,10 +243,31 @@ public class MainActivity extends Activity {
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
                 runOnUiThread(() -> {
+                    if (request == null) return;
+                    Uri origin = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP ? request.getOrigin() : null;
+                    if (!isTrustedAppUri(origin)) {
+                        request.deny();
+                        return;
+                    }
+                    String[] requested = request.getResources();
+                    ArrayList<String> allowed = new ArrayList<>();
+                    if (requested != null) {
+                        for (String res : requested) {
+                            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                                allowed.add(res);
+                            }
+                        }
+                    }
+                    if (allowed.isEmpty()) {
+                        request.deny();
+                        return;
+                    }
+                    String[] grantResources = allowed.toArray(new String[0]);
                     if (hasCameraPermission()) {
-                        request.grant(request.getResources());
+                        request.grant(grantResources);
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         pendingWebPermission = request;
+                        pendingWebPermissionResources = grantResources;
                         requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERMISSION);
                     } else {
                         request.deny();
@@ -303,12 +367,13 @@ public class MainActivity extends Activity {
                     && grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             if (pendingWebPermission != null) {
-                if (granted) {
-                    pendingWebPermission.grant(pendingWebPermission.getResources());
+                if (granted && pendingWebPermissionResources != null && pendingWebPermissionResources.length > 0) {
+                    pendingWebPermission.grant(pendingWebPermissionResources);
                 } else {
                     pendingWebPermission.deny();
                 }
                 pendingWebPermission = null;
+                pendingWebPermissionResources = null;
             }
             if (granted && webView != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 webView.evaluateJavascript("if(window.__resumeLiveCamera)window.__resumeLiveCamera();", null);
@@ -356,6 +421,22 @@ public class MainActivity extends Activity {
         pendingCameraCaptureUri = null;
         filePathCallback.onReceiveValue(results);
         filePathCallback = null;
+    }
+
+    @Override
+    protected void onPause() {
+        if (webView != null) {
+            webView.onPause();
+        }
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+        }
     }
 
     @Override
@@ -436,10 +517,26 @@ public class MainActivity extends Activity {
                 try {
                     File exportDir = new File(getCacheDir(), "exports");
                     if (!exportDir.exists()) exportDir.mkdirs();
-                    String safeName = new File(filename).getName();
+                    File[] oldExports = exportDir.listFiles();
+                    long exportCutoff = System.currentTimeMillis() - 3600_000L;
+                    if (oldExports != null) {
+                        for (File f : oldExports) {
+                            if (f.lastModified() < exportCutoff) {
+                                //noinspection ResultOfMethodCallIgnored
+                                f.delete();
+                            }
+                        }
+                    }
+                    String rawBase = filename != null ? new File(filename).getName() : "";
+                    String safeName = rawBase.replaceAll("[^a-zA-Z0-9._\\-\\u4e00-\\u9fff]", "_");
+                    if (safeName.isEmpty() || ".".equals(safeName) || "..".equals(safeName)) {
+                        safeName = "export.txt";
+                    } else if (safeName.startsWith(".")) {
+                        safeName = "export" + safeName;
+                    }
                     File outFile = new File(exportDir, safeName);
                     try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                        fos.write(content.getBytes(StandardCharsets.UTF_8));
+                        fos.write((content != null ? content : "").getBytes(StandardCharsets.UTF_8));
                     }
                     Uri uri = CaptureFileProvider.buildUriForFile("exports", safeName);
                     Intent share = new Intent(Intent.ACTION_SEND);
