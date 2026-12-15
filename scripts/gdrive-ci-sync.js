@@ -15,6 +15,7 @@ const DRIVE_API_BASE = (process.env.GDRIVE_API_BASE || 'https://www.googleapis.c
 const FOLDER_ID = (process.env.GDRIVE_FOLDER_ID || '1v9enQ0C-naqv4HCX1zn_p4Wt7NPiOJnd').trim();
 const DEFAULT_APK_ID = (process.env.GDRIVE_APK_FILE_ID || '1dZmFn4sKbfw6mg4GbXYtR08YvyjuFIU5').trim();
 const DEFAULT_HTML_ID = (process.env.GDRIVE_HTML_FILE_ID || '1y4hkJb9nrZS9nlV6l8wELAlIIUpYiLPV').trim();
+const DEFAULT_MANUAL_ID = (process.env.GDRIVE_MANUAL_FILE_ID || '11-B4iw7uhthvygzt2jwjrhkpIymR9PX_').trim();
 
 function base64UrlEncode(input) {
   const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
@@ -231,6 +232,12 @@ async function main() {
       defaultId: DEFAULT_HTML_ID,
       mimeType: 'text/html',
       filePath: path.join(PROJECT_DIR, '即庫系統.html')
+    },
+    {
+      name: '即庫系統-技術手冊.md',
+      defaultId: DEFAULT_MANUAL_ID,
+      mimeType: 'text/markdown',
+      filePath: path.join(PROJECT_DIR, 'docs', 'TECHNICAL_MANUAL.md')
     }
   ];
 

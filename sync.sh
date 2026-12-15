@@ -9,8 +9,10 @@ PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GDRIVE_FOLDER_ID="1v9enQ0C-naqv4HCX1zn_p4Wt7NPiOJnd"
 GDRIVE_HTML_ID="1y4hkJb9nrZS9nlV6l8wELAlIIUpYiLPV"
 GDRIVE_APK_ID="1dZmFn4sKbfw6mg4GbXYtR08YvyjuFIU5"
+GDRIVE_MANUAL_ID="11-B4iw7uhthvygzt2jwjrhkpIymR9PX_"
 STANDALONE_HTML="$PROJECT_DIR/即庫系統.html"
 APK_FILE="$PROJECT_DIR/即庫系統.apk"
+MANUAL_FILE="$PROJECT_DIR/docs/TECHNICAL_MANUAL.md"
 
 cd "$PROJECT_DIR"
 
@@ -29,6 +31,17 @@ if command -v gdrive >/dev/null 2>&1 && gdrive auth status 2>/dev/null | grep -q
     gdrive mutate mv "$GDRIVE_APK_ID" "$GDRIVE_FOLDER_ID" >/dev/null 2>&1 || true
   else
     gdrive mutate upload "$APK_FILE" --mime-type "application/vnd.android.package-archive" --parent "$GDRIVE_FOLDER_ID"
+  fi
+  if [ -f "$MANUAL_FILE" ]; then
+    if gdrive mutate update "$GDRIVE_MANUAL_ID" "$MANUAL_FILE" --mime-type "text/markdown" 2>/dev/null; then
+      gdrive mutate rename "$GDRIVE_MANUAL_ID" "即庫系統-技術手冊.md" >/dev/null 2>&1 || true
+      gdrive mutate mv "$GDRIVE_MANUAL_ID" "$GDRIVE_FOLDER_ID" >/dev/null 2>&1 || true
+    else
+      TMP_MANUAL="/tmp/即庫系統-技術手冊.md"
+      cp "$MANUAL_FILE" "$TMP_MANUAL"
+      gdrive mutate upload "$TMP_MANUAL" --mime-type "text/markdown" --parent "$GDRIVE_FOLDER_ID"
+      rm -f "$TMP_MANUAL"
+    fi
   fi
   echo "  -> 本地直連同步完成: https://drive.google.com/drive/folders/$GDRIVE_FOLDER_ID"
 else
