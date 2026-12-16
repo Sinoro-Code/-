@@ -125,6 +125,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-all') < html.indexOf('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-cost') < html.indexOf('kpi-card-value'));
+    assert.ok(html.includes('id="row-context-menu"'));
+    assert.ok(html.includes('id="btn-row-ctx-edit"'));
+    assert.ok(html.includes('id="btn-row-ctx-delete"'));
+    assert.ok(html.includes('<span>編輯</span>'));
+    assert.ok(html.includes('<span>刪除</span>'));
 
     const jsRes = await fetch(`${baseUrl}/js/admin.js`);
     assert.equal(jsRes.status, 200);
@@ -190,6 +195,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes("document.addEventListener(\n      'dragstart'"));
     const initBlock = jsText.slice(jsText.indexOf('async function init()'));
     assert.ok(initBlock.includes('setupInteractionGuards();'));
+    assert.ok(jsText.includes('function openRowContextMenu('));
+    assert.ok(jsText.includes('function closeRowContextMenu('));
+    assert.ok(jsText.includes("tbody.addEventListener('contextmenu'"));
+    assert.ok(jsText.includes('openEditDrawer(targetItem.id)'));
+    assert.ok(jsText.includes('confirmDeleteProduct(targetItem)'));
 
     const cssRes = await fetch(`${baseUrl}/css/admin.css`);
     assert.equal(cssRes.status, 200);
@@ -200,6 +210,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(cssText.includes('.inline-editor'), false);
     assert.equal(cssText.includes('.stock-control'), false);
     assert.equal(cssText.includes('.btn-step'), false);
+    assert.ok(cssText.includes('.row-context-menu'));
+    assert.ok(cssText.includes('.row-context-item'));
+    assert.ok(cssText.includes('.ctx-active'));
     assert.ok(cssText.includes('-webkit-user-select: none;'));
     assert.ok(cssText.includes('user-select: none;'));
     assert.ok(cssText.includes('-webkit-touch-callout: none;'));
@@ -1054,5 +1067,174 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
 
     assert.equal(dispatch('dragstart', { tagName: 'IMG' }).defaultPrevented, true);
     assert.equal(dispatch('dragstart', { tagName: 'A' }).defaultPrevented, true);
+  });
+
+  it('opens row right-click context menu on table items to trigger edit drawer or delete confirmation modal', async () => {
+    const vm = require('node:vm');
+    const jsRes = await fetch(`${baseUrl}/js/admin.js`);
+    assert.equal(jsRes.status, 200);
+    const jsText = await jsRes.text();
+
+    const tableStart = jsText.indexOf('function findRowItem(');
+    const tableEnd = jsText.indexOf('async function openEditDrawer(');
+    const bindStart = jsText.indexOf('// Row Right-Click Context Menu');
+    const bindEnd = jsText.indexOf('// Generic Action Modal & Lightbox');
+    assert.ok(tableStart > 0 && tableEnd > tableStart);
+    assert.ok(bindStart > 0 && bindEnd > bindStart);
+
+    const makeClassList = (initial = []) => {
+      const set = new Set(initial);
+      return {
+        add: (...c) => c.forEach((x) => set.add(x)),
+        remove: (...c) => c.forEach((x) => set.delete(x)),
+        contains: (c) => set.has(c)
+      };
+    };
+
+    const makeEl = (initialClasses = [], extras = {}) => {
+      const listeners = new Map();
+      return Object.assign(
+        {
+          classList: makeClassList(initialClasses),
+          style: {},
+          attrs: new Map(),
+          getAttribute(k) {
+            return this.attrs.has(k) ? this.attrs.get(k) : null;
+          },
+          setAttribute(k, v) {
+            this.attrs.set(k, String(v));
+          },
+          addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, []);
+            listeners.get(type).push(fn);
+          },
+          trigger(type, ev = {}) {
+            const list = listeners.get(type) || [];
+            for (const fn of list) fn(ev);
+          },
+          closest() {
+            return null;
+          }
+        },
+        extras
+      );
+    };
+
+    const btnEdit = makeEl();
+    const btnDelete = makeEl();
+    const rowMenu = makeEl(['hidden'], {
+      offsetWidth: 152,
+      offsetHeight: 84,
+      contains(target) {
+        return target === rowMenu || target === btnEdit || target === btnDelete;
+      }
+    });
+    const tbody = makeEl();
+    const rowEl = makeEl();
+    rowEl.setAttribute('data-id', 'p1');
+    rowEl.closest = (sel) => (sel === 'tr[data-id]' || sel === 'tr' ? rowEl : null);
+    const cellEl = makeEl([], {
+      closest: (sel) => (sel === 'tr[data-id]' || sel === 'tr' ? rowEl : null)
+    });
+
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const openedDrawerIds = [];
+    const deletedItems = [];
+    const prodItem = { id: 'p1', name: '精品拿鐵', price: 120, cost: 60, stock: 5 };
+
+    const elements = new Map([
+      ['inventory-tbody', tbody],
+      ['row-context-menu', rowMenu],
+      ['btn-row-ctx-edit', btnEdit],
+      ['btn-row-ctx-delete', btnDelete]
+    ]);
+
+    const sandbox = {
+      state: { items: [prodItem] },
+      contextMenuItem: null,
+      contextMenuRowEl: null,
+      $: (id) => elements.get(id) || null,
+      openEditDrawer: (id) => openedDrawerIds.push(id),
+      confirmDeleteProduct: (item) => deletedItems.push(item),
+      document: {
+        addEventListener(type, fn) {
+          if (!docListeners.has(type)) docListeners.set(type, []);
+          docListeners.get(type).push(fn);
+        }
+      },
+      window: {
+        innerWidth: 400,
+        innerHeight: 300,
+        addEventListener(type, fn) {
+          if (!winListeners.has(type)) winListeners.set(type, []);
+          winListeners.get(type).push(fn);
+        }
+      }
+    };
+
+    const snippet = [
+      jsText.slice(tableStart, tableEnd),
+      'setupTableDelegation();',
+      jsText.slice(bindStart, bindEnd)
+    ].join('\n');
+
+    vm.createContext(sandbox);
+    vm.runInContext(snippet, sandbox, { filename: 'admin-row-ctx.js' });
+
+    const makeCtxEvent = (target, clientX = 390, clientY = 290) => ({
+      type: 'contextmenu',
+      target,
+      clientX,
+      clientY,
+      defaultPrevented: false,
+      stopPropagationCalled: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {
+        this.stopPropagationCalled = true;
+      }
+    });
+
+    // 1. Right-clicking near bottom-right corner opens menu clamped within viewport and highlights row
+    const openEv = makeCtxEvent(cellEl, 390, 290);
+    tbody.trigger('contextmenu', openEv);
+    assert.equal(openEv.defaultPrevented, true);
+    assert.equal(openEv.stopPropagationCalled, true);
+    assert.equal(rowMenu.classList.contains('hidden'), false);
+    assert.equal(rowEl.classList.contains('ctx-active'), true);
+    assert.equal(rowMenu.style.left, '240px');
+    assert.equal(rowMenu.style.top, '208px');
+
+    // 2. Clicking 編輯 closes menu, removes highlight, and opens edit drawer
+    btnEdit.trigger('click');
+    assert.equal(rowMenu.classList.contains('hidden'), true);
+    assert.equal(rowEl.classList.contains('ctx-active'), false);
+    assert.deepEqual(openedDrawerIds, ['p1']);
+
+    // 3. Re-opening and clicking 刪除 closes menu and triggers delete confirmation modal
+    tbody.trigger('contextmenu', makeCtxEvent(cellEl, 80, 60));
+    assert.equal(rowMenu.classList.contains('hidden'), false);
+    assert.equal(rowMenu.style.left, '80px');
+    assert.equal(rowMenu.style.top, '60px');
+    btnDelete.trigger('click');
+    assert.equal(rowMenu.classList.contains('hidden'), true);
+    assert.equal(deletedItems.length, 1);
+    assert.equal(deletedItems[0].id, 'p1');
+
+    // 4. Right-clicking outside a product row dismisses the context menu
+    tbody.trigger('contextmenu', makeCtxEvent(cellEl, 80, 60));
+    assert.equal(rowMenu.classList.contains('hidden'), false);
+    for (const fn of docListeners.get('contextmenu') || []) {
+      fn(makeCtxEvent({ tagName: 'DIV' }, 10, 10));
+    }
+    assert.equal(rowMenu.classList.contains('hidden'), true);
+
+    // 5. Right-clicking inside tbody outside tr[data-id] closes the menu cleanly
+    tbody.trigger('contextmenu', makeCtxEvent(cellEl, 80, 60));
+    assert.equal(rowMenu.classList.contains('hidden'), false);
+    tbody.trigger('contextmenu', makeCtxEvent({ closest: () => null }, 10, 10));
+    assert.equal(rowMenu.classList.contains('hidden'), true);
   });
 });

@@ -532,6 +532,10 @@ input, textarea, [contenteditable="true"] {
   background: hsla(214, 20%, 82%, 0.03);
 }
 
+.inventory-table tbody tr.ctx-active {
+  background: var(--accent-soft);
+}
+
 .col-num {
   width: 108px;
   white-space: nowrap;
@@ -1060,6 +1064,55 @@ input, textarea, [contenteditable="true"] {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* Row Right-Click Context Menu */
+.row-context-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 75;
+  min-width: 148px;
+  padding: 5px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.row-context-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.row-context-item:hover {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+.row-context-item.danger {
+  color: var(--danger);
+}
+
+.row-context-item.danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger-hover);
 }
 
 /* Modals */

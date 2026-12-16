@@ -39,6 +39,8 @@
   var summaryRequestSeq = 0;
   var telemetryTimer = null;
   var activeActionCallback = null;
+  var contextMenuItem = null;
+  var contextMenuRowEl = null;
 
   function $(id) {
     return document.getElementById(id);
@@ -174,6 +176,7 @@
   // Navigation & Views
   // --------------------------------------------------------------------------
   function switchView(viewName) {
+    closeRowContextMenu();
     state.activeView = viewName;
     var views = ['inventory', 'sync', 'telemetry'];
     for (var i = 0; i < views.length; i++) {
@@ -372,6 +375,7 @@
   }
 
   function renderInventoryTable() {
+    closeRowContextMenu();
     var tbody = $('inventory-tbody');
     var emptyEl = $('inventory-empty');
     if (!tbody || !emptyEl) return;
@@ -426,20 +430,81 @@
   }
 
   // --------------------------------------------------------------------------
-  // Delegated Table Events
+  // Delegated Table Events & Row Right-Click Context Menu
   // --------------------------------------------------------------------------
+  function findRowItem(id) {
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].id === id) return state.items[i];
+    }
+    return null;
+  }
+
+  function closeRowContextMenu() {
+    var menu = $('row-context-menu');
+    if (menu) menu.classList.add('hidden');
+    if (contextMenuRowEl) {
+      contextMenuRowEl.classList.remove('ctx-active');
+      contextMenuRowEl = null;
+    }
+    contextMenuItem = null;
+  }
+
+  function openRowContextMenu(item, rowEl, clientX, clientY) {
+    var menu = $('row-context-menu');
+    if (!menu || !item) return;
+    closeRowContextMenu();
+    contextMenuItem = item;
+    contextMenuRowEl = rowEl || null;
+    if (contextMenuRowEl) contextMenuRowEl.classList.add('ctx-active');
+
+    menu.classList.remove('hidden');
+    var pad = 8;
+    var menuW = menu.offsetWidth || 152;
+    var menuH = menu.offsetHeight || 84;
+    var maxX = Math.max(pad, (window.innerWidth || 0) - menuW - pad);
+    var maxY = Math.max(pad, (window.innerHeight || 0) - menuH - pad);
+    var left = Math.min(Math.max(pad, Number(clientX) || 0), maxX);
+    var top = Math.min(Math.max(pad, Number(clientY) || 0), maxY);
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+  }
+
   function setupTableDelegation() {
     var tbody = $('inventory-tbody');
     if (!tbody) return;
 
     tbody.addEventListener('click', function (e) {
-      var actEl = e.target.closest('[data-action="detail"]');
+      var targetEl = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+      var actEl = targetEl && typeof targetEl.closest === 'function' ? targetEl.closest('[data-action="detail"]') : null;
       if (!actEl) return;
       var tr = actEl.closest('tr');
       if (!tr) return;
       var id = tr.getAttribute('data-id');
       if (id) openEditDrawer(id);
     });
+
+    tbody.addEventListener('contextmenu', function (e) {
+      var targetEl = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+      var tr = targetEl && typeof targetEl.closest === 'function' ? targetEl.closest('tr[data-id]') : null;
+      if (!tr) {
+        closeRowContextMenu();
+        return;
+      }
+      var id = tr.getAttribute('data-id');
+      var item = findRowItem(id);
+      if (!item) {
+        closeRowContextMenu();
+        return;
+      }
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      openRowContextMenu(item, tr, e.clientX, e.clientY);
+    });
+
+    var scrollBox = typeof tbody.closest === 'function' ? tbody.closest('.table-scroll') : null;
+    if (scrollBox && typeof scrollBox.addEventListener === 'function') {
+      scrollBox.addEventListener('scroll', closeRowContextMenu, { passive: true });
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -1392,6 +1457,33 @@
       showPinGate('已鎖定登出，請重新輸入 PIN 碼');
     });
 
+    // Row Right-Click Context Menu
+    $('btn-row-ctx-edit').addEventListener('click', function () {
+      var targetItem = contextMenuItem;
+      closeRowContextMenu();
+      if (targetItem && targetItem.id) openEditDrawer(targetItem.id);
+    });
+    $('btn-row-ctx-delete').addEventListener('click', function () {
+      var targetItem = contextMenuItem;
+      closeRowContextMenu();
+      if (targetItem) confirmDeleteProduct(targetItem);
+    });
+    document.addEventListener('mousedown', function (e) {
+      var menu = $('row-context-menu');
+      if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target)) {
+        closeRowContextMenu();
+      }
+    });
+    document.addEventListener('contextmenu', function (e) {
+      var menu = $('row-context-menu');
+      if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target)) {
+        closeRowContextMenu();
+      }
+    });
+    window.addEventListener('scroll', closeRowContextMenu, { passive: true });
+    window.addEventListener('resize', closeRowContextMenu);
+    window.addEventListener('blur', closeRowContextMenu);
+
     // Generic Action Modal & Lightbox
     $('btn-action-cancel').addEventListener('click', closeActionModal);
     $('action-modal-form').addEventListener('submit', async function (e) {
@@ -1420,7 +1512,9 @@
           $('search-input').focus();
         }
       } else if (e.key === 'Escape') {
-        if (!$('lightbox-modal').classList.contains('hidden')) {
+        if ($('row-context-menu') && !$('row-context-menu').classList.contains('hidden')) {
+          closeRowContextMenu();
+        } else if (!$('lightbox-modal').classList.contains('hidden')) {
           closeLightbox();
         } else if (!$('action-modal').classList.contains('hidden')) {
           closeActionModal();
