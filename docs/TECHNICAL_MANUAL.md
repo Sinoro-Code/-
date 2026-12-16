@@ -71,7 +71,7 @@ flowchart TD
 | [scripts/gdrive-ci-sync.js](../scripts/gdrive-ci-sync.js) | 272 | GitHub Actions 自動原地覆寫更新 `即庫系統.apk`、`即庫系統.html` 與 `即庫系統-技術手冊.md` 至 Google Drive |
 | [docs/TECHNICAL_MANUAL.md](./TECHNICAL_MANUAL.md) | 380+ | 系統完整繁體中文技術手冊（隨版本同步發佈至 GitHub Releases 與 Google Drive） |
 | [AGENTS.md](../AGENTS.md) | 30 | 專案協作規範：規範每次修改後必須自動驗證並三端同步原始碼、安裝檔與技術手冊 |
-| [tests/admin.test.js](../tests/admin.test.js) 等 | 3,426 | 4 支自動化測試套件（共 **39 項** 測試） |
+| [tests/admin.test.js](../tests/admin.test.js) 等 | 3,500+ | 4 支自動化測試套件（共 **43 項** 測試） |
 
 ---
 
@@ -227,6 +227,7 @@ sequenceDiagram
    - **鍵盤快捷操作**：在任何非輸入焦點按下 **`/`** 快速跳至搜尋欄；編輯儲存格時按 **`Enter`** 送出儲存、按 **`Escape`** 取消並還原原值（亦自動關閉燈箱或詳情抽屜並觸發清單重整）。
    - **極速盤點與行內修改**：存量欄支援 `-` / `+` 一鍵增減（樂觀即時更新，失敗自動回滾），售價、成本、存量與效期皆可直接點擊進入行內編輯。
    - **精簡列表與十宮格原圖抽屜**：列表簡化為「**品名**」、「**售價**」、「**成本**」、「**存量**」、「**效期**」五欄（無勾選框、安全線文字、狀態特徵與操作欄）；點擊商品名稱或左側縮圖即可開啟右側詳情／刪除面板，在 10 格照片牆點任一槽位上傳圖片，瀏覽器會先用 Canvas 自動產出 `128×128` 縮圖與長邊不超過 `960 px` 的高解析 WebP/JPEG 後上傳至 `data/media/`；點擊已上傳縮圖可放大原圖預覽。
+   - **全域互動鎖定（前後台一致）**：整個系統（前台掃描／建檔頁、單檔 HTML、Android APK 與 `/admin` 後台）透過全域 CSS（`user-select: none`、`-webkit-touch-callout: none`、`-webkit-user-drag: none`）與捕獲階段事件攔截器（`contextmenu`、`selectstart`、`dragstart`）禁止長按／左鍵選取文字、圖片與連結拖曳及右鍵預設功能表，同時保留 `input`、`textarea` 與 `[contenteditable="true"]` 之輸入編輯與選字功能，並維持前台商品卡與十宮格照片 500ms 長按操作。
 2. **匯出入與雲端**：
    - 支援下載「匯入範本」以 Excel / LibreOffice Calc 編輯後直接上傳匯入，匯入結果欄會明確回報新增、更新與因格式異常略過的列號。
    - 「Google 雲端硬碟自動備份與還原」展開「連線與排程設定」後，可貼上 Service Account JSON 金鑰、設定目標資料夾 ID 與自動同步頻率（每 1 分鐘至每 1 小時），之後在背景偵測到資料庫異動即自動壓縮上傳，無任何異動時則跳過不耗流量。
@@ -353,14 +354,14 @@ cd ~/- && git pull && systemctl --user restart jiku-server
   2. 16×16 動態休眠門檻（2.6）：場景靜止時自動降頻至 `2.5 FPS`，節省行動裝置約 90% 電量；App 退至背景滿 10 秒自動釋放相機感光元件。
   3. 離線 MobileNetV2 混合融合：支援離線神經網路向量快取與 Color Guard 顏色雙重驗證閘門。
 - **Android 通用包裝（[MainActivity.java](../android/src/com/visionpos/edge/MainActivity.java) / [AndroidManifest.xml](../android/AndroidManifest.xml)）**：
-  - 支援 Android 5.0 (API 21) 至 Android 15/16+（`targetSdkVersion="34"`），透過虛擬來源 `https://visionpos.local/index.html?v=390` 本地掛載打包網頁，使 WebRTC 相機、手電筒補光與 IndexedDB 100% 離線運作。
+  - 支援 Android 5.0 (API 21) 至 Android 15/16+（`targetSdkVersion="34"`），透過虛擬來源 `https://visionpos.local/index.html?v=390` 本地掛載打包網頁，使 WebRTC 相機、手電筒補光與 IndexedDB 100% 離線運作，並於 WebView 停用原生 `setOnLongClickListener(v -> true)` 與 `setLongClickable(false)`，避免長按彈出文字選取浮動工具列或右鍵系統選單。
   - [build-apk.sh](../build-apk.sh) 會自動下載輕量 Android Build-Tools 34 與 Platform 34，使用 `aapt2`、`javac --release 11`、`d8`、`zipalign` 及 `apksigner`（同時啟用 **v1 + v2 + v3** 三重簽章）產出 `即庫系統.apk`。
 
 ### 8.2 本地驗證與 GitHub Actions 自動發布
 
 ```bash
 npm run check       # 檢查全部前後端與建置 JS 檔案語法 (node --check)
-npm test            # 執行 4 支測試套件共 39 項自動化測試
+npm test            # 執行 4 支測試套件共 43 項自動化測試
 npm run build:html  # 重新封裝單檔即庫系統.html
 npm run verify      # 依序執行 check + test + build:html 全套驗證
 ```

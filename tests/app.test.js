@@ -820,10 +820,17 @@ function createHarness(options = {}) {
       for (const fn of list) fn({ type });
       await flushMicrotasks(16);
     },
-    dispatchDocEvent: async (type) => {
+    dispatchDocEvent: async (type, eventInit = {}) => {
+      const ev = Object.assign({ type, defaultPrevented: false }, eventInit);
+      if (typeof ev.preventDefault !== 'function') {
+        ev.preventDefault = () => {
+          ev.defaultPrevented = true;
+        };
+      }
       const list = docListeners.get(type) || [];
-      for (const fn of list) fn({ type });
+      for (const fn of list) fn(ev);
       await flushMicrotasks(16);
+      return ev;
     },
     setCameraPattern: (patternId) => {
       paintScenePattern(elements.get('camera-video')._pixels, 640, 480, patternId);
@@ -1655,5 +1662,56 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     // Firing pagehide tears down the active stream and stops its tracks
     await h.dispatchWindowEvent('pagehide');
     assert.ok(h.streamLog[2].stopCalls >= 1, 'Expected pagehide to stop active camera tracks');
+  });
+
+  it('15. Global interaction guards disable contextmenu, non-editable text selection, dragstart, and Android WebView long-click while preserving input editing', async () => {
+    const h = createHarness({ withNeuralModel: false, initialPattern: 'coffee' });
+    await h.boot();
+
+    const ctxDiv = await h.dispatchDocEvent('contextmenu', { target: { tagName: 'DIV' } });
+    assert.equal(ctxDiv.defaultPrevented, true);
+    const ctxInput = await h.dispatchDocEvent('contextmenu', { target: { tagName: 'INPUT' } });
+    assert.equal(ctxInput.defaultPrevented, true);
+
+    const selDiv = await h.dispatchDocEvent('selectstart', { target: { tagName: 'DIV' } });
+    assert.equal(selDiv.defaultPrevented, true);
+    const selTextDiv = await h.dispatchDocEvent('selectstart', {
+      target: { nodeType: 3, parentElement: { tagName: 'DIV' } }
+    });
+    assert.equal(selTextDiv.defaultPrevented, true);
+
+    const selInput = await h.dispatchDocEvent('selectstart', { target: { tagName: 'INPUT' } });
+    assert.equal(selInput.defaultPrevented, false);
+    const selTextarea = await h.dispatchDocEvent('selectstart', { target: { tagName: 'TEXTAREA' } });
+    assert.equal(selTextarea.defaultPrevented, false);
+    const selEditable = await h.dispatchDocEvent('selectstart', {
+      target: { tagName: 'DIV', isContentEditable: true }
+    });
+    assert.equal(selEditable.defaultPrevented, false);
+    const selEditableText = await h.dispatchDocEvent('selectstart', {
+      target: { nodeType: 3, parentElement: { tagName: 'SPAN', isContentEditable: true } }
+    });
+    assert.equal(selEditableText.defaultPrevented, false);
+
+    const dragImg = await h.dispatchDocEvent('dragstart', { target: { tagName: 'IMG' } });
+    assert.equal(dragImg.defaultPrevented, true);
+    const dragLink = await h.dispatchDocEvent('dragstart', { target: { tagName: 'A' } });
+    assert.equal(dragLink.defaultPrevented, true);
+
+    const stylesCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'styles.css'), 'utf8');
+    assert.ok(stylesCss.includes('-webkit-user-select: none;'));
+    assert.ok(stylesCss.includes('user-select: none;'));
+    assert.ok(stylesCss.includes('-webkit-touch-callout: none;'));
+    assert.ok(stylesCss.includes('-webkit-user-drag: none;'));
+    assert.ok(stylesCss.includes('input, textarea, [contenteditable="true"]'));
+    assert.ok(stylesCss.includes('user-select: text;'));
+
+    const mainActivity = fs.readFileSync(
+      path.join(__dirname, '..', 'android', 'src', 'com', 'visionpos', 'edge', 'MainActivity.java'),
+      'utf8'
+    );
+    const listenerIdx = mainActivity.indexOf('webView.setOnLongClickListener(v -> true);');
+    const longClickableIdx = mainActivity.indexOf('webView.setLongClickable(false);');
+    assert.ok(listenerIdx > 0 && longClickableIdx > listenerIdx);
   });
 });

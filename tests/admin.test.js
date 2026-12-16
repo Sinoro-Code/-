@@ -175,6 +175,22 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(jsText.includes('kpi-total-units'), false);
     assert.equal(jsText.includes('kpi-total-profit'), false);
     assert.equal(jsText.includes('kpi-expiry-sub'), false);
+    assert.ok(jsText.includes('function setupInteractionGuards()'));
+    assert.ok(jsText.includes("document.addEventListener(\n      'contextmenu'"));
+    assert.ok(jsText.includes("document.addEventListener(\n      'selectstart'"));
+    assert.ok(jsText.includes("document.addEventListener(\n      'dragstart'"));
+    const initBlock = jsText.slice(jsText.indexOf('async function init()'));
+    assert.ok(initBlock.includes('setupInteractionGuards();'));
+
+    const cssRes = await fetch(`${baseUrl}/css/admin.css`);
+    assert.equal(cssRes.status, 200);
+    const cssText = await cssRes.text();
+    assert.ok(cssText.includes('-webkit-user-select: none;'));
+    assert.ok(cssText.includes('user-select: none;'));
+    assert.ok(cssText.includes('-webkit-touch-callout: none;'));
+    assert.ok(cssText.includes('-webkit-user-drag: none;'));
+    assert.ok(cssText.includes('input, textarea, [contenteditable="true"]'));
+    assert.ok(cssText.includes('user-select: text;'));
   });
 
   it('externalizes data URIs to deduplicated immutable /api/media files, hydrates backups, and GCs orphans', async () => {
@@ -963,5 +979,65 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
       for (const w of waiters) clearTimeout(w.timer);
       if (sseReq) sseReq.destroy();
     }
+  });
+
+  it('enforces capture-phase contextmenu, selectstart, and dragstart guards while allowing editable targets', async () => {
+    const vm = require('node:vm');
+    const jsRes = await fetch(`${baseUrl}/js/admin.js`);
+    assert.equal(jsRes.status, 200);
+    const jsText = await jsRes.text();
+
+    const startIdx = jsText.indexOf('function isEditableSelectionTarget(');
+    const endIdx = jsText.indexOf('async function init(');
+    assert.ok(startIdx > 0 && endIdx > startIdx);
+    const guardSource = jsText.slice(startIdx, endIdx);
+
+    const listeners = [];
+    const mockDocument = {
+      addEventListener(type, fn, capture) {
+        listeners.push({ type, fn, capture });
+      }
+    };
+    const sandbox = { document: mockDocument };
+    vm.createContext(sandbox);
+    vm.runInContext(`${guardSource}\nsetupInteractionGuards();`, sandbox, { filename: 'admin-guards.js' });
+
+    assert.deepEqual(
+      listeners.map((l) => [l.type, l.capture]),
+      [
+        ['contextmenu', true],
+        ['selectstart', true],
+        ['dragstart', true]
+      ]
+    );
+
+    const dispatch = (type, target) => {
+      const ev = {
+        type,
+        target,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        }
+      };
+      for (const l of listeners) {
+        if (l.type === type) l.fn(ev);
+      }
+      return ev;
+    };
+
+    assert.equal(dispatch('contextmenu', { tagName: 'DIV' }).defaultPrevented, true);
+    assert.equal(dispatch('contextmenu', { tagName: 'TD' }).defaultPrevented, true);
+    assert.equal(dispatch('contextmenu', { tagName: 'INPUT' }).defaultPrevented, true);
+
+    assert.equal(dispatch('selectstart', { tagName: 'DIV' }).defaultPrevented, true);
+    assert.equal(dispatch('selectstart', { nodeType: 3, parentElement: { tagName: 'TD' } }).defaultPrevented, true);
+    assert.equal(dispatch('selectstart', { tagName: 'INPUT' }).defaultPrevented, false);
+    assert.equal(dispatch('selectstart', { tagName: 'TEXTAREA' }).defaultPrevented, false);
+    assert.equal(dispatch('selectstart', { tagName: 'DIV', isContentEditable: true }).defaultPrevented, false);
+    assert.equal(dispatch('selectstart', { nodeType: 3, parentElement: { tagName: 'SPAN', isContentEditable: true } }).defaultPrevented, false);
+
+    assert.equal(dispatch('dragstart', { tagName: 'IMG' }).defaultPrevented, true);
+    assert.equal(dispatch('dragstart', { tagName: 'A' }).defaultPrevented, true);
   });
 });

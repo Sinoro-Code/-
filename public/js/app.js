@@ -3281,7 +3281,47 @@
     }
   }
 
+  function isEditableSelectionTarget(target) {
+    var node = target && target.nodeType === 3 ? target.parentElement : target;
+    if (!node) return false;
+    var tag = node.tagName ? String(node.tagName).toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
+    return Boolean(node.isContentEditable);
+  }
+
+  function setupInteractionGuards() {
+    document.addEventListener(
+      'contextmenu',
+      function (ev) {
+        if (ev && typeof ev.preventDefault === 'function') {
+          ev.preventDefault();
+        }
+      },
+      true
+    );
+    document.addEventListener(
+      'selectstart',
+      function (ev) {
+        if (!ev || isEditableSelectionTarget(ev.target)) return;
+        if (typeof ev.preventDefault === 'function') {
+          ev.preventDefault();
+        }
+      },
+      true
+    );
+    document.addEventListener(
+      'dragstart',
+      function (ev) {
+        if (ev && typeof ev.preventDefault === 'function') {
+          ev.preventDefault();
+        }
+      },
+      true
+    );
+  }
+
   function setupEvents() {
+    setupInteractionGuards();
     window.__resumeLiveCamera = function () {
       if (!state.mediaStream) {
         startWebcamStream(true);

@@ -115,6 +115,9 @@ public class MainActivity extends Activity {
         webView.setBackgroundColor(Color.parseColor("#0B0F14"));
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
+        webView.setOnLongClickListener(v -> true);
+        webView.setLongClickable(false);
+        webView.setHapticFeedbackEnabled(false);
         configureWebView(webView);
         // openBundledAppResponse() already sets Cache-Control: no-store on app-bundle.html, so
         // keeping WebView HTTP cache lets offline ML scripts/models persist across APK launches.
