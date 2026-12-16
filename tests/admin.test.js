@@ -113,6 +113,10 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('狀態 / 特徵'), false);
     assert.equal(html.includes('col-meta'), false);
     assert.equal(html.includes('col-actions'), false);
+    assert.equal(html.includes('col-check'), false);
+    assert.equal(html.includes('chk-select-all'), false);
+    assert.equal(html.includes('row-check'), false);
+    assert.equal(html.includes('batch-bar'), false);
     assert.ok(html.includes('class="pagination-bar hidden" id="pagination-bar"'));
     assert.ok(html.indexOf('value="name_asc"') < html.indexOf('value="cost_desc"'));
     assert.ok(html.indexOf('value="cost_desc"') < html.indexOf('value="cost_asc"'));
@@ -148,6 +152,13 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(jsText.includes('col-actions'), false);
     assert.equal(jsText.includes('row-actions'), false);
     assert.equal(jsText.includes('· 安全線'), false);
+    assert.equal(jsText.includes('col-check'), false);
+    assert.equal(jsText.includes('chk-select-all'), false);
+    assert.equal(jsText.includes('row-check'), false);
+    assert.equal(jsText.includes('batch-bar'), false);
+    assert.equal(jsText.includes('syncSelectAllCheckbox'), false);
+    assert.equal(jsText.includes('updateBatchBar'), false);
+    assert.equal(jsText.includes('runBatchAction'), false);
     const closeDrawerBlock = jsText.slice(jsText.indexOf('function closeDrawer('), jsText.indexOf('function renderDrawerPhotoGrid('));
     assert.ok(closeDrawerBlock.includes('refreshInventoryNow()'));
     const inlineEditBlock = jsText.slice(jsText.indexOf('function beginInlineEdit('), jsText.indexOf('function setupTableDelegation('));

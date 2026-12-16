@@ -17,7 +17,6 @@
     total: 0,
     totalPages: 1,
     items: [],
-    selectedIds: {},
     summary: null,
     auth: { pinRequired: false, authenticated: true },
     drawerProductId: null,
@@ -380,7 +379,6 @@
     if (state.items.length === 0) {
       tbody.innerHTML = '';
       emptyEl.classList.remove('hidden');
-      updateBatchBar();
       return;
     }
 
@@ -389,7 +387,6 @@
     for (var i = 0; i < state.items.length; i++) {
       var item = state.items[i];
       var idEsc = escapeHtml(item.id);
-      var checked = Boolean(state.selectedIds[item.id]);
       var thumb = safeImgSrc(item.thumbnail);
       var thumbHtml = thumb
         ? '<img src="' + escapeHtml(thumb) + '" alt="" class="prod-thumb" data-action="detail" loading="lazy" />'
@@ -402,8 +399,7 @@
       if (item.location) metaBits.push('<span>' + escapeHtml(item.location) + '</span>');
 
       html.push(
-        '<tr data-id="' + idEsc + '"' + (checked ? ' class="selected"' : '') + '>' +
-          '<td class="col-check"><input type="checkbox" class="row-check"' + (checked ? ' checked' : '') + ' aria-label="選取 ' + escapeHtml(item.name) + '" /></td>' +
+        '<tr data-id="' + idEsc + '">' +
           '<td>' +
             '<div class="prod-cell">' +
               thumbHtml +
@@ -428,8 +424,6 @@
     }
 
     tbody.innerHTML = html.join('');
-    syncSelectAllCheckbox();
-    updateBatchBar();
   }
 
   function renderPagination() {
@@ -452,34 +446,6 @@
       if (state.items[i].id === id) return state.items[i];
     }
     return null;
-  }
-
-  function syncSelectAllCheckbox() {
-    var chkAll = $('chk-select-all');
-    if (!chkAll) return;
-    if (state.items.length === 0) {
-      chkAll.checked = false;
-      chkAll.indeterminate = false;
-      return;
-    }
-    var count = 0;
-    for (var i = 0; i < state.items.length; i++) {
-      if (state.selectedIds[state.items[i].id]) count++;
-    }
-    chkAll.checked = count === state.items.length;
-    chkAll.indeterminate = count > 0 && count < state.items.length;
-  }
-
-  function updateBatchBar() {
-    var ids = Object.keys(state.selectedIds).filter(function (k) { return state.selectedIds[k]; });
-    var bar = $('batch-bar');
-    if (!bar) return;
-    if (ids.length === 0) {
-      bar.classList.add('hidden');
-    } else {
-      bar.classList.remove('hidden');
-      $('batch-selected-label').textContent = '已選取 ' + ids.length + ' 筆商品';
-    }
   }
 
   async function patchProductInline(id, patchPayload, rollbackFn) {
@@ -585,23 +551,6 @@
   function setupTableDelegation() {
     var tbody = $('inventory-tbody');
     if (!tbody) return;
-
-    tbody.addEventListener('change', function (e) {
-      var chk = e.target.closest('.row-check');
-      if (!chk) return;
-      var tr = chk.closest('tr');
-      var id = tr && tr.getAttribute('data-id');
-      if (!id) return;
-      if (chk.checked) {
-        state.selectedIds[id] = true;
-        tr.classList.add('selected');
-      } else {
-        delete state.selectedIds[id];
-        tr.classList.remove('selected');
-      }
-      syncSelectAllCheckbox();
-      updateBatchBar();
-    });
 
     tbody.addEventListener('click', function (e) {
       var tr = e.target.closest('tr');
@@ -875,96 +824,11 @@
         });
         var data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || '刪除失敗');
-        delete state.selectedIds[item.id];
         if (state.drawerProductId === item.id) closeDrawer({ refresh: false });
         showToast('已刪除「' + item.name + '」');
         refreshInventoryNow();
       }
     });
-  }
-
-  function runBatchAction(action) {
-    var ids = Object.keys(state.selectedIds).filter(function (k) { return state.selectedIds[k]; });
-    if (ids.length === 0) return;
-
-    if (action === 'delete') {
-      openActionModal({
-        title: '批次刪除商品',
-        desc: '確定要刪除選取的 ' + ids.length + ' 筆商品嗎？',
-        confirmLabel: '確認批次刪除',
-        danger: true,
-        onConfirm: async function () {
-          await submitBatchPatch(ids, 'delete', null);
-          state.selectedIds = {};
-        }
-      });
-      return;
-    }
-
-    var meta = {
-      adjust_stock: {
-        title: '批次加減庫存',
-        desc: '針對選取的 ' + ids.length + ' 筆商品增減庫存（可輸入正數或負數，例如 +10 或 -2）。',
-        label: '增減數量',
-        type: 'number',
-        def: '10'
-      },
-      set_stock: {
-        title: '批次指定庫存',
-        desc: '將選取的 ' + ids.length + ' 筆商品庫存統一設為指定數量。',
-        label: '新庫存數量',
-        type: 'number',
-        def: '0'
-      },
-      set_min_stock: {
-        title: '批次設定安全庫存',
-        desc: '將選取的 ' + ids.length + ' 筆商品安全庫存預警線設為指定值。',
-        label: '安全庫存門檻',
-        type: 'number',
-        def: '5'
-      },
-      set_category: {
-        title: '批次變更類別',
-        desc: '將選取的 ' + ids.length + ' 筆商品歸類為指定類別名稱。',
-        label: '新類別名稱',
-        type: 'text',
-        def: '一般商品'
-      }
-    }[action];
-
-    openActionModal({
-      title: meta.title,
-      desc: meta.desc,
-      showInput: true,
-      inputLabel: meta.label,
-      inputType: meta.type,
-      defaultValue: meta.def,
-      onConfirm: async function (val) {
-        if (meta.type === 'number') {
-          if (val === '' || !Number.isFinite(Number(val))) {
-            throw new Error('請輸入有效數字');
-          }
-          await submitBatchPatch(ids, action, Number(val));
-        } else {
-          await submitBatchPatch(ids, action, val.trim() || '一般商品');
-        }
-      }
-    });
-  }
-
-  async function submitBatchPatch(ids, action, value) {
-    invalidateCachedEtags();
-    var res = await apiFetch('/api/admin/products/batch', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: ids, action: action, value: value })
-    });
-    var data = await res.json();
-    if (!res.ok || !data.ok) {
-      throw new Error(data.error || '批次操作失敗');
-    }
-    showToast('已批次更新 ' + (data.affectedCount || ids.length) + ' 筆商品');
-    loadSummaryAndProducts();
   }
 
   function openLightbox(src, caption) {
@@ -1351,28 +1215,6 @@
         state.page++;
         refreshInventoryNow();
       }
-    });
-
-    // Select all
-    $('chk-select-all').addEventListener('change', function () {
-      var check = this.checked;
-      for (var j = 0; j < state.items.length; j++) {
-        var id = state.items[j].id;
-        if (check) state.selectedIds[id] = true;
-        else delete state.selectedIds[id];
-      }
-      renderInventoryTable();
-    });
-
-    // Batch actions
-    $('btn-batch-adjust').addEventListener('click', function () { runBatchAction('adjust_stock'); });
-    $('btn-batch-set-stock').addEventListener('click', function () { runBatchAction('set_stock'); });
-    $('btn-batch-set-min').addEventListener('click', function () { runBatchAction('set_min_stock'); });
-    $('btn-batch-category').addEventListener('click', function () { runBatchAction('set_category'); });
-    $('btn-batch-delete').addEventListener('click', function () { runBatchAction('delete'); });
-    $('btn-batch-clear').addEventListener('click', function () {
-      state.selectedIds = {};
-      renderInventoryTable();
     });
 
     // Drawer

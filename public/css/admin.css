@@ -473,33 +473,6 @@ html, body {
   min-width: 98px;
 }
 
-/* Batch Action Bar */
-.batch-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius-md);
-}
-
-.batch-count {
-  font-weight: 700;
-  color: var(--accent);
-  font-size: 13px;
-}
-
-.batch-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
 /* Table Shell */
 .table-shell {
   background: var(--bg-surface);
@@ -543,15 +516,6 @@ html, body {
 
 .inventory-table tbody tr:hover {
   background: hsla(214, 20%, 82%, 0.03);
-}
-
-.inventory-table tbody tr.selected {
-  background: hsla(158, 76%, 42%, 0.06);
-}
-
-.col-check {
-  width: 38px;
-  text-align: center;
 }
 
 .col-num {
