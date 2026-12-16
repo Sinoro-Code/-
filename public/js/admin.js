@@ -34,6 +34,7 @@
   var sseBackoffMs = 1500;
   var sseRefreshTimer = null;
   var searchDebounceTimer = null;
+  var productsRequestSeq = 0;
   var telemetryTimer = null;
   var activeActionCallback = null;
 
@@ -249,6 +250,7 @@
       catSel.value = Array.from(catSel.options).some(function (o) { return o.value === prevVal; })
         ? prevVal
         : 'all';
+      state.category = catSel.value || 'all';
     }
     syncKpiActiveCards();
   }
@@ -266,6 +268,7 @@
   }
 
   async function loadProducts() {
+    var reqSeq = ++productsRequestSeq;
     var params = new URLSearchParams({
       q: state.q,
       category: state.category,
@@ -280,15 +283,21 @@
       headers['If-None-Match'] = state.productsEtag;
     }
     var res = await apiFetch('/api/admin/products?' + key, { headers: headers });
+    if (reqSeq !== productsRequestSeq) {
+      return;
+    }
     if (res.status === 304) {
       return;
     }
     if (!res.ok) return;
     var etag = res.headers.get('etag');
+    var data = await res.json();
+    if (reqSeq !== productsRequestSeq) {
+      return;
+    }
+
     state.productsCacheKey = key;
     state.productsEtag = etag || '';
-    var data = await res.json();
-
     state.items = Array.isArray(data.items) ? data.items : [];
     state.total = Number(data.total) || 0;
     state.page = Number(data.page) || 1;
@@ -1193,28 +1202,67 @@
     });
 
     // Search & Filters
-    $('search-input').addEventListener('input', function () {
+    var isSearchComposing = false;
+    function applySearchQueryNow(rawVal) {
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      var trimmed = String(rawVal == null ? '' : rawVal).trim();
+      state.q = trimmed;
+      state.page = 1;
+      loadProducts();
+    }
+
+    var searchInputEl = $('search-input');
+    searchInputEl.addEventListener('compositionstart', function () {
+      isSearchComposing = true;
+    });
+
+    searchInputEl.addEventListener('compositionend', function () {
+      isSearchComposing = false;
+      $('btn-clear-search').classList.toggle('hidden', !this.value);
+      applySearchQueryNow(this.value);
+    });
+
+    searchInputEl.addEventListener('input', function () {
       var val = this.value;
       $('btn-clear-search').classList.toggle('hidden', !val);
+      if (isSearchComposing) return;
       if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
       searchDebounceTimer = setTimeout(function () {
-        state.q = val.trim();
-        state.page = 1;
-        loadProducts();
-      }, 120);
+        applySearchQueryNow(val);
+      }, 45);
+    });
+
+    searchInputEl.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !isSearchComposing) {
+        e.preventDefault();
+        applySearchQueryNow(this.value);
+      }
     });
 
     $('btn-clear-search').addEventListener('click', function () {
-      $('search-input').value = '';
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      isSearchComposing = false;
+      searchInputEl.value = '';
       this.classList.add('hidden');
       state.q = '';
       state.page = 1;
       loadProducts();
-      $('search-input').focus();
+      searchInputEl.focus();
     });
 
     $('filter-category').addEventListener('change', function () {
+      if (searchDebounceTimer) {
+        clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
       state.category = this.value || 'all';
+      state.q = (searchInputEl.value || '').trim();
       state.page = 1;
       loadProducts();
     });

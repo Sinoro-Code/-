@@ -123,7 +123,7 @@ sequenceDiagram
 1. **防毀損寫入鏈**：所有異動透過 `scheduleSave()` 進行 150 ms 去抖動非同步寫入，流程為「寫入 `store.json.tmp` → 複製原 `store.json` 為滾動備份 `store.json.bak` → 原子 `rename` 取代主檔」。若啟動時 `store.json` 格式損毀，會自動封存為 `store.json.corrupt.<timestamp>` 並由 `store.json.bak` 無縫復原。
 2. **交易帳本獨立追加**：POS 結帳訂單（最近 200 筆存於 `store.json`）同時附加寫入每日帳本 `data/orders-YYYY-MM-DD.jsonl`，支援無限天數歷史訂單累積與全量匯出。
 3. **O(1) `CatalogIndex`**：
-   - 維護 `byId`、`bySku`（小寫正規化）、`byBarcode`、`searchTextById` 與 `categories` 計數表，任何變更遞增單調版次 `revision` 並立即失效快取。
+   - 維護 `byId`、`bySku`（小寫正規化）、`byBarcode`、`nameLowerById`（正規化品名）與 `categories` 計數表，任何變更遞增單調版次 `revision` 並立即失效快取。
    - **精簡列投影（`toAdminRow`）**：管理總表 API 預設剔除 `descriptors`、`neuralDescriptors`、`photoDescriptorSlots`、`photoNeuralSlots`、`photoFullSlots`、`photoSlots` 六項龐大陣列，僅回傳列示所需欄位與計數（`photoCount`、`descriptorCount`、`neuralCount`），實測 1,000 筆商品搜尋與分頁 `< 50 ms`。
    - **版次感知預壓縮回應快取**：`/api/admin/summary` 與 `/api/admin/products` 最多快取 64 組查詢結果，預先生成 `raw`、Brotli（品質 4）與 Gzip（等級 6）緩衝區及弱驗證 `ETag`（格式 `W/"rev-<revision>-<sha1-8>"`）；命中 `If-None-Match` 直接回傳 `304 Not Modified`（`0.1 ms` 級延遲）。
 4. **環形效能監控（`LatencyTracker`）**：固定配置 `Float64Array(256)` 環形樣本（無動態記憶體增長），即時統計 P50 / P95 / 平均 / 最大處理時間與事件迴圈延遲（Event Loop Lag），並對每個 API 回應附加 `Server-Timing: app;dur=<ms>` 與 `X-Cache: HIT|MISS`。
@@ -181,7 +181,7 @@ sequenceDiagram
 | `POST /api/admin/auth/login` | PIN 碼登入簽發 Cookie | Body：`{ pin }`；失敗 8 次後回 `429`。 |
 | `POST /api/admin/auth/logout` | 登出並清除 Session Cookie | 立即刪除伺服器 Session 並設 `Max-Age=0`。 |
 | `GET /api/admin/summary` | 取得統計 KPI 與類別分佈 | Query：`warnDays`（預設 `30`）。回傳 `totalProducts`、`totalStockUnits`、`totalInventoryValue`、`totalInventoryCost`、`lowStockCount`、`outOfStockCount`、`expiredCount`、`expiringSoonCount`、`expiringAlertCount`、`noPhotoCount`、`categories`、`revision`（含 ETag 304 快取）。 |
-| `GET /api/admin/products` | 高速索引搜尋、篩選、排序與分頁 | Query：`q`（空白分隔多關鍵字 AND 模糊比對）、`category`、`filter`（`all` \| `low_stock` \| `out_of_stock` \| `expiring` \| `expired` \| `no_photo`）、`sort`（`updated_desc` \| `name_asc` \| `stock_asc` \| `stock_desc` \| `price_desc` \| `price_asc` \| `expiry_asc`）、`page`（預設 1）、`limit`（1–200，預設 50）、`warnDays`（預設 30）、`includeThumb`（`0`/`false` 可省略縮圖）。 |
+| `GET /api/admin/products` | 高速索引搜尋、篩選、排序與分頁 | Query：`q`（於所選 `category` 範圍內依 **品名／價格／成本** 搜尋：品名為模糊子字串比對、純數字精準比對售價或成本，另支援 `價格:數值` / `成本:數值` 明確前綴）、`category`、`filter`（`all` \| `low_stock` \| `out_of_stock` \| `expiring` \| `expired` \| `no_photo`）、`sort`（`updated_desc` \| `name_asc` \| `stock_asc` \| `stock_desc` \| `price_desc` \| `price_asc` \| `expiry_asc`）、`page`（預設 1）、`limit`（1–200，預設 50）、`warnDays`（預設 30）、`includeThumb`（`0`/`false` 可省略縮圖）。 |
 | `GET /api/admin/products/:id` | 取得單筆完整詳情與 10 格圖址 | Query：`includeDescriptors=1` 可附帶原始視覺與神經向量陣列。 |
 | `PATCH /api/admin/products/batch` | 批次原子更新或刪除 | Body：`{ ids: [...], action, value }`。`action` 支援 `adjust_stock`、`set_stock`、`set_min_stock`、`set_category`、`delete`。 |
 | `POST /api/admin/products/:id/photos` | 上傳／替換單一相片槽位 | Body：`{ slotIndex: 0..9, fullDataUrl, thumbDataUrl }`；高解析圖外置至 `data/media/`，槽位 0 或原無主圖時自動同步 `thumbnail`。 |
@@ -221,6 +221,7 @@ sequenceDiagram
 
 1. **庫存總表**：
    - **KPI 預警快篩**：點選上方「庫存商品」、「庫存成本」、「庫銷總值」、「低庫預警」、「無庫預警」或「效期預警」卡片，會檢視對應指標並直接切換下方清單篩選條件；其中數量類卡片（「庫存商品」、「低庫預警」、「無庫預警」、「效期預警」）統一以 **`件`** 為單位顯示，金額類卡片（「庫存成本」、「庫銷總值」）則以 **`NT$`** 顯示。
+   - **依類別即時搜尋（品名／價格／成本）**：搜尋框（提示詞 `輸入 品名/價格/成本 搜尋`）會於目前選取的類別範圍內即時過濾渲染下方商品清單；輸入文字比對商品品名，輸入數字則精準比對售價或成本（支援 `NT$`／全形數字與 `價格:`、`成本:` 明確前綴，且整合中文輸入法組字完成即時觸發與請求序號防錯亂機制）。
    - **鍵盤快捷操作**：在任何非輸入焦點按下 **`/`** 快速跳至搜尋欄；編輯儲存格時按 **`Enter`** 送出儲存、按 **`Escape`** 取消並還原原值（亦自動關閉燈箱或詳情抽屜）。
    - **極速盤點與行內修改**：存量欄支援 `-` / `+` 一鍵增減（樂觀即時更新，失敗自動回滾），售價、成本、存量與效期皆可直接點擊進入行內編輯。
    - **批次操作**：勾選左側方框即浮現批次工具列（增減庫存、指定庫存、設安全庫存、變更類別、批次刪除）。

@@ -87,6 +87,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('kpi-total-units'), false);
     assert.equal(html.includes('kpi-total-profit'), false);
     assert.equal(html.includes('kpi-expiry-sub'), false);
+    assert.ok(html.includes('placeholder="輸入 品名/價格/成本 搜尋"'));
     assert.ok(html.includes('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-all') < html.indexOf('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-cost') < html.indexOf('kpi-card-value'));
@@ -100,6 +101,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('formatCount(s.lowStockCount)'));
     assert.ok(jsText.includes('formatCount(s.outOfStockCount)'));
     assert.ok(jsText.includes('formatCount(s.expiringAlertCount)'));
+    assert.ok(jsText.includes('compositionend'));
+    assert.ok(jsText.includes('productsRequestSeq'));
+    assert.ok(jsText.includes('applySearchQueryNow'));
     assert.equal(jsText.includes('kpi-total-units'), false);
     assert.equal(jsText.includes('kpi-total-profit'), false);
     assert.equal(jsText.includes('kpi-expiry-sub'), false);
@@ -267,7 +271,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
 
     // Search + speed benchmark (< 50ms uncached across 1,000 products)
     const t0 = performance.now();
-    const listRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('黃金 4710999')}&limit=25`);
+    const listRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('黃金烏龍拿鐵')}&limit=25`);
     const elapsedUncached = performance.now() - t0;
     assert.equal(listRes.status, 200);
     assert.ok(elapsedUncached < 50, `Expected < 50ms search over 1000 items, took ${elapsedUncached.toFixed(2)}ms`);
@@ -288,7 +292,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     // ETag 304 cache hit + timing
     const etag = listRes.headers.get('etag');
     assert.ok(etag);
-    const cachedHitRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('黃金 4710999')}&limit=25`, {
+    const cachedHitRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('黃金烏龍拿鐵')}&limit=25`, {
       headers: { 'If-None-Match': etag }
     });
     assert.equal(cachedHitRes.status, 304);
@@ -313,13 +317,80 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ stock: 30 })
     });
-    const afterMutateRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('黃金 4710999')}&limit=25`, {
+    const afterMutateRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('黃金烏龍拿鐵')}&limit=25`, {
       headers: { 'If-None-Match': etag }
     });
     assert.equal(afterMutateRes.status, 200);
     const afterMutate = await afterMutateRes.json();
     assert.equal(afterMutate.items[0].stock, 30);
     assert.equal(afterMutate.items[0].stockStatus, 'ok');
+  });
+
+  it('searches by exact price, exact cost, and product name scoped within the selected category', async () => {
+    await fetch(`${baseUrl}/api/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        products: [
+          { id: 'c-1', name: '黃金烏龍拿鐵', category: '飲料', price: 65, cost: 28, stock: 12 },
+          { id: 'c-2', name: '黃金烏龍拿鐵', category: '飲料', price: 75, cost: 35, stock: 8 },
+          { id: 'c-3', name: '翡翠檸檬綠', category: '飲料', price: 65, cost: 20, stock: 5 },
+          { id: 'c-4', name: '四季春青茶', category: '飲料', price: 45, cost: 28, stock: 10 },
+          { id: 'c-5', name: '可樂 650ml', category: '飲料', price: 165, cost: 128, spec: '黃金紅茶', stock: 3 },
+          { id: 'c-6', name: '免費試喝組', category: '飲料', price: 0, cost: 0, stock: 2 },
+          { id: 'c-7', name: '黃金烏龍拿鐵', category: '零食', price: 65, cost: 28, stock: 20 }
+        ]
+      })
+    });
+
+    const drinkCat = encodeURIComponent('飲料');
+
+    // 1. Name search inside selected category matches same-name items only (excludes other category and spec decoy)
+    const nameRes = await (
+      await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&q=${encodeURIComponent('黃金烏龍拿鐵')}`)
+    ).json();
+    assert.deepEqual(nameRes.items.map((x) => x.id).sort(), ['c-1', 'c-2']);
+
+    // 2. Price search inside selected category (supports plain digits, NT$, and fullwidth numbers; rejects 165 & 650ml)
+    for (const qVal of ['65', 'NT$ 65', '６５']) {
+      const priceRes = await (
+        await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&q=${encodeURIComponent(qVal)}`)
+      ).json();
+      assert.deepEqual(priceRes.items.map((x) => x.id).sort(), ['c-1', 'c-3']);
+    }
+
+    // 3. Cost search inside selected category (excludes 128 and other category)
+    const costRes = await (await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&q=28`)).json();
+    assert.deepEqual(costRes.items.map((x) => x.id).sort(), ['c-1', 'c-4']);
+
+    // 4. Zero numeric search works cleanly without falsy bug
+    const zeroRes = await (await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&q=0`)).json();
+    assert.deepEqual(zeroRes.items.map((x) => x.id), ['c-6']);
+
+    // 5. Explicit price/cost field prefixes isolate price vs cost strictly
+    const onlyPriceRes = await (
+      await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&q=${encodeURIComponent('價格:65')}`)
+    ).json();
+    assert.deepEqual(onlyPriceRes.items.map((x) => x.id).sort(), ['c-1', 'c-3']);
+
+    const onlyCostRes = await (
+      await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&q=${encodeURIComponent('成本:28')}`)
+    ).json();
+    assert.deepEqual(onlyCostRes.items.map((x) => x.id).sort(), ['c-1', 'c-4']);
+
+    const missPriceRes = await (
+      await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&q=${encodeURIComponent('價格:28')}`)
+    ).json();
+    assert.equal(missPriceRes.total, 0);
+
+    const missCostRes = await (
+      await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&q=${encodeURIComponent('成本:65')}`)
+    ).json();
+    assert.equal(missCostRes.total, 0);
+
+    // 6. All-category query includes matching products across both categories
+    const allCatRes = await (await fetch(`${baseUrl}/api/admin/products?category=all&q=65`)).json();
+    assert.deepEqual(allCatRes.items.map((x) => x.id).sort(), ['c-1', 'c-3', 'c-7']);
   });
 
   it('supports atomic batch updates, CSV formula-safe export, and RFC 4180 CSV import', async () => {
