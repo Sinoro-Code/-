@@ -79,6 +79,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('低庫預警'));
     assert.ok(html.includes('無庫預警'));
     assert.ok(html.includes('效期預警'));
+    assert.ok(html.includes('id="kpi-total-products">-- 件</strong>'));
+    assert.ok(html.includes('id="kpi-low-stock">-- 件</strong>'));
+    assert.ok(html.includes('id="kpi-out-stock">-- 件</strong>'));
+    assert.ok(html.includes('id="kpi-expiry-alert">-- 件</strong>'));
+    assert.ok(html.includes('id="kpi-expiry-sub">已逾期 -- 件 · 即期 -- 件</span>'));
     assert.ok(html.includes('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-all') < html.indexOf('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-cost') < html.indexOf('kpi-card-value'));
@@ -86,6 +91,14 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     const jsRes = await fetch(`${baseUrl}/js/admin.js`);
     assert.equal(jsRes.status, 200);
     assert.ok((jsRes.headers.get('content-type') || '').includes('application/javascript'));
+    const jsText = await jsRes.text();
+    assert.ok(jsText.includes('function formatCount(val)'));
+    assert.ok(jsText.includes('formatCount(s.totalProducts)'));
+    assert.ok(jsText.includes('formatCount(s.lowStockCount)'));
+    assert.ok(jsText.includes('formatCount(s.outOfStockCount)'));
+    assert.ok(jsText.includes('formatCount(s.expiringAlertCount)'));
+    assert.ok(jsText.includes('formatCount(s.expiredCount)'));
+    assert.ok(jsText.includes('formatCount(s.expiringSoonCount)'));
   });
 
   it('externalizes data URIs to deduplicated immutable /api/media files, hydrates backups, and GCs orphans', async () => {

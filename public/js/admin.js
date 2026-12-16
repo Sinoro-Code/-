@@ -64,6 +64,11 @@
     return 'NT$ ' + n.toLocaleString('zh-TW', { maximumFractionDigits: 2 });
   }
 
+  function formatCount(val) {
+    var n = Number(val) || 0;
+    return n.toLocaleString('zh-TW') + ' 件';
+  }
+
   function formatBytes(bytes) {
     var n = Number(bytes) || 0;
     if (n < 1024) return n + ' B';
@@ -218,19 +223,19 @@
     if (!s) return;
     var totalVal = Number(s.totalInventoryValue) || 0;
     var totalCost = Number(s.totalInventoryCost) || 0;
-    $('kpi-total-products').textContent = (s.totalProducts || 0).toLocaleString('zh-TW');
-    $('kpi-total-units').textContent = '總庫存 ' + (s.totalStockUnits || 0).toLocaleString('zh-TW') + ' 件';
+    $('kpi-total-products').textContent = formatCount(s.totalProducts);
+    $('kpi-total-units').textContent = '總庫存 ' + formatCount(s.totalStockUnits);
     $('kpi-total-cost').textContent = formatMoney(totalCost);
     $('kpi-total-value').textContent = formatMoney(totalVal);
     var profitEl = $('kpi-total-profit');
     if (profitEl) {
       profitEl.textContent = '預估毛利 ' + formatMoney(+(totalVal - totalCost).toFixed(2));
     }
-    $('kpi-low-stock').textContent = (s.lowStockCount || 0).toLocaleString('zh-TW');
-    $('kpi-out-stock').textContent = (s.outOfStockCount || 0).toLocaleString('zh-TW');
-    $('kpi-expiry-alert').textContent = (s.expiringAlertCount || 0).toLocaleString('zh-TW');
+    $('kpi-low-stock').textContent = formatCount(s.lowStockCount);
+    $('kpi-out-stock').textContent = formatCount(s.outOfStockCount);
+    $('kpi-expiry-alert').textContent = formatCount(s.expiringAlertCount);
     $('kpi-expiry-sub').textContent =
-      '已逾期 ' + (s.expiredCount || 0) + ' · 即期 ' + (s.expiringSoonCount || 0);
+      '已逾期 ' + formatCount(s.expiredCount) + ' · 即期 ' + formatCount(s.expiringSoonCount);
 
     var catSel = $('filter-category');
     if (catSel && Array.isArray(s.categories)) {
