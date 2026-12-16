@@ -569,16 +569,6 @@ html, body {
   white-space: nowrap;
 }
 
-.col-meta {
-  width: 156px;
-}
-
-.col-actions {
-  width: 116px;
-  white-space: nowrap;
-  text-align: right;
-}
-
 /* Product Cell */
 .prod-cell {
   display: flex;
@@ -609,6 +599,7 @@ html, body {
   place-items: center;
   font-size: 11px;
   flex-shrink: 0;
+  cursor: pointer;
 }
 
 .prod-info {
@@ -737,19 +728,6 @@ html, body {
   background: var(--info-soft);
   color: var(--info);
   border-color: hsla(198, 88%, 52%, 0.25);
-}
-
-.meta-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-}
-
-.row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 /* Pagination */

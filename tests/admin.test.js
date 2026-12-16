@@ -106,6 +106,13 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('效期最近優先'), false);
     assert.equal(html.includes('limit-select'), false);
     assert.equal(html.includes('btn-refresh-list'), false);
+    assert.ok(html.includes('<th class="col-product">品名</th>'));
+    assert.ok(html.includes('<th class="col-stock">存量</th>'));
+    assert.equal(html.includes('商品資訊'), false);
+    assert.equal(html.includes('存量 / 安全線'), false);
+    assert.equal(html.includes('狀態 / 特徵'), false);
+    assert.equal(html.includes('col-meta'), false);
+    assert.equal(html.includes('col-actions'), false);
     assert.ok(html.includes('class="pagination-bar hidden" id="pagination-bar"'));
     assert.ok(html.indexOf('value="name_asc"') < html.indexOf('value="cost_desc"'));
     assert.ok(html.indexOf('value="cost_desc"') < html.indexOf('value="cost_asc"'));
@@ -136,6 +143,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('state.totalPages > 1'));
     assert.equal(jsText.includes('limit-select'), false);
     assert.equal(jsText.includes('btn-refresh-list'), false);
+    assert.equal(jsText.includes('renderStatusBadges'), false);
+    assert.equal(jsText.includes('col-meta'), false);
+    assert.equal(jsText.includes('col-actions'), false);
+    assert.equal(jsText.includes('row-actions'), false);
+    assert.equal(jsText.includes('· 安全線'), false);
     const closeDrawerBlock = jsText.slice(jsText.indexOf('function closeDrawer('), jsText.indexOf('function renderDrawerPhotoGrid('));
     assert.ok(closeDrawerBlock.includes('refreshInventoryNow()'));
     const inlineEditBlock = jsText.slice(jsText.indexOf('function beginInlineEdit('), jsText.indexOf('function setupTableDelegation('));

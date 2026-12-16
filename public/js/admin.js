@@ -372,20 +372,6 @@
     );
   }
 
-  function renderStatusBadges(item) {
-    var stockBadge = '<span class="badge ok">庫存充足</span>';
-    if (item.stockStatus === 'out') {
-      stockBadge = '<span class="badge danger">零庫存缺貨</span>';
-    } else if (item.stockStatus === 'low') {
-      stockBadge = '<span class="badge warn">低於安全線</span>';
-    }
-    var feat =
-      '<span class="badge">' +
-      '圖 ' + (item.photoCount || 0) + ' · 特徵 ' + ((item.descriptorCount || 0) + (item.neuralCount || 0)) +
-      '</span>';
-    return '<div class="meta-stack">' + stockBadge + feat + '</div>';
-  }
-
   function renderInventoryTable() {
     var tbody = $('inventory-tbody');
     var emptyEl = $('inventory-empty');
@@ -407,7 +393,7 @@
       var thumb = safeImgSrc(item.thumbnail);
       var thumbHtml = thumb
         ? '<img src="' + escapeHtml(thumb) + '" alt="" class="prod-thumb" data-action="detail" loading="lazy" />'
-        : '<div class="prod-thumb-empty">無圖</div>';
+        : '<div class="prod-thumb-empty" data-action="detail">無圖</div>';
 
       var metaBits = [];
       if (item.sku) metaBits.push('<span class="mono">' + escapeHtml(item.sku) + '</span>');
@@ -435,16 +421,8 @@
               '<span class="inline-val" data-inline="stock" title="點擊直接輸入存量">' + escapeHtml(String(item.stock)) + '</span>' +
               '<button type="button" class="btn-step" data-action="stock-inc" title="存量加 1">+</button>' +
             '</div>' +
-            '<div class="stock-hint">' + escapeHtml(item.unit || '件') + ' · 安全線 ' + escapeHtml(String(item.minStock)) + '</div>' +
           '</td>' +
           '<td class="col-expiry">' + renderExpiryCell(item) + '</td>' +
-          '<td class="col-meta">' + renderStatusBadges(item) + '</td>' +
-          '<td class="col-actions">' +
-            '<div class="row-actions">' +
-              '<button type="button" class="btn btn-secondary btn-sm" data-action="detail">詳情</button>' +
-              '<button type="button" class="btn btn-danger btn-sm" data-action="delete">刪除</button>' +
-            '</div>' +
-          '</td>' +
         '</tr>'
       );
     }
@@ -655,8 +633,6 @@
         });
       } else if (action === 'detail') {
         openEditDrawer(id);
-      } else if (action === 'delete') {
-        confirmDeleteProduct(item);
       }
     });
   }
