@@ -364,7 +364,7 @@
       badge = '<span class="badge warn">' + escapeHtml(days) + '</span>';
     }
     return (
-      '<span class="inline-val" data-inline="expiryDate" title="點擊編輯效期 (YYYY-MM-DD)">' +
+      '<span class="cell-val">' +
       dateText +
       '</span>' +
       (badge ? '<div class="stock-hint">' + badge + '</div>' : '')
@@ -392,12 +392,6 @@
         ? '<img src="' + escapeHtml(thumb) + '" alt="" class="prod-thumb" data-action="detail" loading="lazy" />'
         : '<div class="prod-thumb-empty" data-action="detail">無圖</div>';
 
-      var metaBits = [];
-      if (item.sku) metaBits.push('<span class="mono">' + escapeHtml(item.sku) + '</span>');
-      if (item.barcode) metaBits.push('<span class="mono">#' + escapeHtml(item.barcode) + '</span>');
-      metaBits.push('<span>' + escapeHtml(item.category || '一般商品') + '</span>');
-      if (item.location) metaBits.push('<span>' + escapeHtml(item.location) + '</span>');
-
       html.push(
         '<tr data-id="' + idEsc + '">' +
           '<td>' +
@@ -405,19 +399,12 @@
               thumbHtml +
               '<div class="prod-info">' +
                 '<span class="prod-name" data-action="detail">' + escapeHtml(item.name) + '</span>' +
-                '<div class="prod-sub">' + metaBits.join('') + '</div>' +
               '</div>' +
             '</div>' +
           '</td>' +
-          '<td class="col-num"><span class="inline-val" data-inline="price" title="點擊修改售價">' + escapeHtml(String(item.price)) + '</span></td>' +
-          '<td class="col-num"><span class="inline-val" data-inline="cost" title="點擊修改成本">' + escapeHtml(String(item.cost)) + '</span></td>' +
-          '<td class="col-stock">' +
-            '<div class="stock-control">' +
-              '<button type="button" class="btn-step" data-action="stock-dec" title="存量減 1">&minus;</button>' +
-              '<span class="inline-val" data-inline="stock" title="點擊直接輸入存量">' + escapeHtml(String(item.stock)) + '</span>' +
-              '<button type="button" class="btn-step" data-action="stock-inc" title="存量加 1">+</button>' +
-            '</div>' +
-          '</td>' +
+          '<td class="col-num"><span class="cell-val">' + escapeHtml(String(item.price)) + '</span></td>' +
+          '<td class="col-num"><span class="cell-val">' + escapeHtml(String(item.cost)) + '</span></td>' +
+          '<td class="col-stock"><span class="cell-val">' + escapeHtml(String(item.stock)) + '</span></td>' +
           '<td class="col-expiry">' + renderExpiryCell(item) + '</td>' +
         '</tr>'
       );
@@ -439,150 +426,19 @@
   }
 
   // --------------------------------------------------------------------------
-  // Delegated Table Events & Optimistic Inline Editing
+  // Delegated Table Events
   // --------------------------------------------------------------------------
-  function findRowItem(id) {
-    for (var i = 0; i < state.items.length; i++) {
-      if (state.items[i].id === id) return state.items[i];
-    }
-    return null;
-  }
-
-  async function patchProductInline(id, patchPayload, rollbackFn) {
-    try {
-      invalidateCachedEtags();
-      var res = await apiFetch('/api/products/' + encodeURIComponent(id), {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patchPayload)
-      });
-      var data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || '更新失敗');
-      }
-      loadSummaryAndProducts();
-    } catch (err) {
-      if (typeof rollbackFn === 'function') rollbackFn();
-      showToast(err.message || '更新失敗', true);
-    }
-  }
-
-  function beginInlineEdit(spanEl, item, field) {
-    if (!spanEl || spanEl.querySelector('input')) return;
-    var origVal = item[field] == null ? '' : String(item[field]);
-    var isNumeric = field !== 'expiryDate';
-
-    var input = document.createElement('input');
-    input.type = isNumeric ? 'number' : 'text';
-    if (isNumeric) {
-      input.min = '0';
-      input.step = field === 'stock' ? '1' : '0.01';
-    } else {
-      input.placeholder = 'YYYY-MM-DD';
-    }
-    input.className = 'inline-editor' + (isNumeric ? '' : ' wide');
-    input.value = origVal;
-
-    spanEl.textContent = '';
-    spanEl.appendChild(input);
-    input.focus();
-    input.select();
-
-    var finished = false;
-    function commit(saveChanges) {
-      if (finished) return;
-      finished = true;
-      var raw = input.value.trim();
-      if (!saveChanges) {
-        spanEl.textContent = field === 'expiryDate' ? (origVal || '未設定') : origVal;
-        refreshInventoryNow();
-        return;
-      }
-      if (isNumeric) {
-        if (raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
-          spanEl.textContent = origVal;
-          showToast('請輸入大於或等於 0 的有效數字', true);
-          refreshInventoryNow();
-          return;
-        }
-        var num = field === 'stock' ? Math.floor(Number(raw)) : Number(raw);
-        if (num === Number(origVal)) {
-          spanEl.textContent = origVal;
-          refreshInventoryNow();
-          return;
-        }
-        item[field] = num;
-        spanEl.textContent = String(num);
-        var patch = {};
-        patch[field] = num;
-        patchProductInline(item.id, patch, function () {
-          item[field] = Number(origVal);
-          spanEl.textContent = origVal;
-        });
-      } else {
-        if (raw === origVal) {
-          spanEl.textContent = origVal || '未設定';
-          refreshInventoryNow();
-          return;
-        }
-        item.expiryDate = raw;
-        spanEl.textContent = raw || '未設定';
-        patchProductInline(item.id, { expiryDate: raw }, function () {
-          item.expiryDate = origVal;
-          spanEl.textContent = origVal || '未設定';
-        });
-      }
-    }
-
-    input.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Enter') {
-        ev.preventDefault();
-        commit(true);
-      } else if (ev.key === 'Escape') {
-        ev.preventDefault();
-        commit(false);
-      }
-    });
-    input.addEventListener('blur', function () {
-      commit(true);
-    });
-  }
-
   function setupTableDelegation() {
     var tbody = $('inventory-tbody');
     if (!tbody) return;
 
     tbody.addEventListener('click', function (e) {
-      var tr = e.target.closest('tr');
+      var actEl = e.target.closest('[data-action="detail"]');
+      if (!actEl) return;
+      var tr = actEl.closest('tr');
       if (!tr) return;
       var id = tr.getAttribute('data-id');
-      var item = findRowItem(id);
-      if (!item) return;
-
-      var inlineSpan = e.target.closest('[data-inline]');
-      if (inlineSpan) {
-        beginInlineEdit(inlineSpan, item, inlineSpan.getAttribute('data-inline'));
-        return;
-      }
-
-      var actEl = e.target.closest('[data-action]');
-      if (!actEl) return;
-      var action = actEl.getAttribute('data-action');
-      if (action === 'stock-inc' || action === 'stock-dec') {
-        var delta = action === 'stock-inc' ? 1 : -1;
-        var prevStock = item.stock;
-        var nextStock = Math.max(0, prevStock + delta);
-        if (nextStock === prevStock) return;
-        item.stock = nextStock;
-        var stockSpan = tr.querySelector('[data-inline="stock"]');
-        if (stockSpan) stockSpan.textContent = String(nextStock);
-        patchProductInline(id, { stockDelta: delta }, function () {
-          item.stock = prevStock;
-          if (stockSpan) stockSpan.textContent = String(prevStock);
-        });
-      } else if (action === 'detail') {
-        openEditDrawer(id);
-      }
+      if (id) openEditDrawer(id);
     });
   }
 
