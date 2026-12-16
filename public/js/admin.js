@@ -224,18 +224,11 @@
     var totalVal = Number(s.totalInventoryValue) || 0;
     var totalCost = Number(s.totalInventoryCost) || 0;
     $('kpi-total-products').textContent = formatCount(s.totalProducts);
-    $('kpi-total-units').textContent = '總庫存 ' + formatCount(s.totalStockUnits);
     $('kpi-total-cost').textContent = formatMoney(totalCost);
     $('kpi-total-value').textContent = formatMoney(totalVal);
-    var profitEl = $('kpi-total-profit');
-    if (profitEl) {
-      profitEl.textContent = '預估毛利 ' + formatMoney(+(totalVal - totalCost).toFixed(2));
-    }
     $('kpi-low-stock').textContent = formatCount(s.lowStockCount);
     $('kpi-out-stock').textContent = formatCount(s.outOfStockCount);
     $('kpi-expiry-alert').textContent = formatCount(s.expiringAlertCount);
-    $('kpi-expiry-sub').textContent =
-      '已逾期 ' + formatCount(s.expiredCount) + ' · 即期 ' + formatCount(s.expiringSoonCount);
 
     var catSel = $('filter-category');
     if (catSel && Array.isArray(s.categories)) {

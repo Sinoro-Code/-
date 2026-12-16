@@ -388,11 +388,6 @@ html, body {
   line-height: 1.25;
 }
 
-.kpi-sub {
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
 /* Toolbar */
 .toolbar-card {
   display: flex;

@@ -83,7 +83,10 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('id="kpi-low-stock">-- 件</strong>'));
     assert.ok(html.includes('id="kpi-out-stock">-- 件</strong>'));
     assert.ok(html.includes('id="kpi-expiry-alert">-- 件</strong>'));
-    assert.ok(html.includes('id="kpi-expiry-sub">已逾期 -- 件 · 即期 -- 件</span>'));
+    assert.equal(html.includes('kpi-sub'), false);
+    assert.equal(html.includes('kpi-total-units'), false);
+    assert.equal(html.includes('kpi-total-profit'), false);
+    assert.equal(html.includes('kpi-expiry-sub'), false);
     assert.ok(html.includes('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-all') < html.indexOf('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-cost') < html.indexOf('kpi-card-value'));
@@ -97,8 +100,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('formatCount(s.lowStockCount)'));
     assert.ok(jsText.includes('formatCount(s.outOfStockCount)'));
     assert.ok(jsText.includes('formatCount(s.expiringAlertCount)'));
-    assert.ok(jsText.includes('formatCount(s.expiredCount)'));
-    assert.ok(jsText.includes('formatCount(s.expiringSoonCount)'));
+    assert.equal(jsText.includes('kpi-total-units'), false);
+    assert.equal(jsText.includes('kpi-total-profit'), false);
+    assert.equal(jsText.includes('kpi-expiry-sub'), false);
   });
 
   it('externalizes data URIs to deduplicated immutable /api/media files, hydrates backups, and GCs orphans', async () => {
