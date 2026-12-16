@@ -216,10 +216,16 @@
 
   function renderSummary(s) {
     if (!s) return;
+    var totalVal = Number(s.totalInventoryValue) || 0;
+    var totalCost = Number(s.totalInventoryCost) || 0;
     $('kpi-total-products').textContent = (s.totalProducts || 0).toLocaleString('zh-TW');
     $('kpi-total-units').textContent = '總庫存 ' + (s.totalStockUnits || 0).toLocaleString('zh-TW') + ' 件';
-    $('kpi-total-value').textContent = formatMoney(s.totalInventoryValue || 0);
-    $('kpi-total-cost').textContent = '進貨成本 ' + formatMoney(s.totalInventoryCost || 0);
+    $('kpi-total-cost').textContent = formatMoney(totalCost);
+    $('kpi-total-value').textContent = formatMoney(totalVal);
+    var profitEl = $('kpi-total-profit');
+    if (profitEl) {
+      profitEl.textContent = '預估毛利 ' + formatMoney(+(totalVal - totalCost).toFixed(2));
+    }
     $('kpi-low-stock').textContent = (s.lowStockCount || 0).toLocaleString('zh-TW');
     $('kpi-out-stock').textContent = (s.outOfStockCount || 0).toLocaleString('zh-TW');
     $('kpi-expiry-alert').textContent = (s.expiringAlertCount || 0).toLocaleString('zh-TW');
@@ -1178,7 +1184,7 @@
       var card = e.target.closest('.kpi-card');
       if (!card) return;
       var targetFilter = card.getAttribute('data-filter') || 'all';
-      if (state.filter === targetFilter && card.id !== 'kpi-card-all' && card.id !== 'kpi-card-value') {
+      if (state.filter === targetFilter && card.id !== 'kpi-card-all' && card.id !== 'kpi-card-cost' && card.id !== 'kpi-card-value') {
         targetFilter = 'all';
       }
       state.filter = targetFilter;

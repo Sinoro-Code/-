@@ -337,7 +337,7 @@ html, body {
 /* KPI Strip */
 .kpi-strip {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -383,7 +383,7 @@ html, body {
 .kpi-val {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 21px;
+  font-size: clamp(17px, 1.55vw, 21px);
   font-weight: 700;
   line-height: 1.25;
 }
