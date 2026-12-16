@@ -37,6 +37,7 @@
   var sseRefreshTimer = null;
   var searchDebounceTimer = null;
   var productsRequestSeq = 0;
+  var summaryRequestSeq = 0;
   var telemetryTimer = null;
   var activeActionCallback = null;
 
@@ -210,14 +211,17 @@
   // Inventory Summary & Query
   // --------------------------------------------------------------------------
   async function loadSummary() {
+    var reqSeq = ++summaryRequestSeq;
     var headers = {};
     if (state.summaryEtag) headers['If-None-Match'] = state.summaryEtag;
     var res = await apiFetch('/api/admin/summary', { headers: headers });
+    if (reqSeq !== summaryRequestSeq) return;
     if (res.status === 304) return;
     if (!res.ok) return;
     var etag = res.headers.get('etag');
-    if (etag) state.summaryEtag = etag;
     var data = await res.json();
+    if (reqSeq !== summaryRequestSeq) return;
+    if (etag) state.summaryEtag = etag;
     state.summary = data;
     renderSummary(data);
   }
@@ -344,6 +348,11 @@
         showToast(err.message || '載入資料失敗', true);
       }
     }
+  }
+
+  function refreshInventoryNow() {
+    invalidateCachedEtags();
+    return loadSummaryAndProducts();
   }
 
   function renderExpiryCell(item) {
@@ -542,17 +551,20 @@
       var raw = input.value.trim();
       if (!saveChanges) {
         spanEl.textContent = field === 'expiryDate' ? (origVal || '未設定') : origVal;
+        refreshInventoryNow();
         return;
       }
       if (isNumeric) {
         if (raw === '' || !Number.isFinite(Number(raw)) || Number(raw) < 0) {
           spanEl.textContent = origVal;
           showToast('請輸入大於或等於 0 的有效數字', true);
+          refreshInventoryNow();
           return;
         }
         var num = field === 'stock' ? Math.floor(Number(raw)) : Number(raw);
         if (num === Number(origVal)) {
           spanEl.textContent = origVal;
+          refreshInventoryNow();
           return;
         }
         item[field] = num;
@@ -566,6 +578,7 @@
       } else {
         if (raw === origVal) {
           spanEl.textContent = origVal || '未設定';
+          refreshInventoryNow();
           return;
         }
         item.expiryDate = raw;
@@ -695,8 +708,14 @@
     }
   }
 
-  function closeDrawer() {
-    $('product-drawer-backdrop').classList.add('hidden');
+  function closeDrawer(options) {
+    var backdrop = $('product-drawer-backdrop');
+    var wasOpen = backdrop && !backdrop.classList.contains('hidden');
+    if (backdrop) backdrop.classList.add('hidden');
+    var shouldRefresh = !(options && options.refresh === false);
+    if (wasOpen && shouldRefresh) {
+      refreshInventoryNow();
+    }
   }
 
   function renderDrawerPhotoGrid(p) {
@@ -824,8 +843,8 @@
         throw new Error(data.error || '儲存商品失敗');
       }
       showToast(state.drawerMode === 'edit' ? '已儲存商品變更' : '已新增商品：「' + name + '」');
-      closeDrawer();
-      loadSummaryAndProducts();
+      closeDrawer({ refresh: false });
+      refreshInventoryNow();
     } catch (err) {
       if (err && err.message !== '需要管理員登入驗證') {
         showToast(err.message || '儲存失敗', true);
@@ -881,9 +900,9 @@
         var data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || '刪除失敗');
         delete state.selectedIds[item.id];
-        if (state.drawerProductId === item.id) closeDrawer();
+        if (state.drawerProductId === item.id) closeDrawer({ refresh: false });
         showToast('已刪除「' + item.name + '」');
-        loadSummaryAndProducts();
+        refreshInventoryNow();
       }
     });
   }
@@ -1262,7 +1281,7 @@
       state.page = 1;
       $('filter-status').value = targetFilter;
       syncKpiActiveCards();
-      loadProducts();
+      refreshInventoryNow();
     });
 
     // Search & Filters
@@ -1275,7 +1294,7 @@
       var trimmed = String(rawVal == null ? '' : rawVal).trim();
       state.q = trimmed;
       state.page = 1;
-      loadProducts();
+      refreshInventoryNow();
     }
 
     var searchInputEl = $('search-input');
@@ -1316,7 +1335,7 @@
       this.classList.add('hidden');
       state.q = '';
       state.page = 1;
-      loadProducts();
+      refreshInventoryNow();
       searchInputEl.focus();
     });
 
@@ -1328,38 +1347,33 @@
       state.category = this.value || 'all';
       state.q = (searchInputEl.value || '').trim();
       state.page = 1;
-      loadProducts();
+      refreshInventoryNow();
     });
 
     $('filter-status').addEventListener('change', function () {
       state.filter = this.value || 'all';
       state.page = 1;
       syncKpiActiveCards();
-      loadProducts();
+      refreshInventoryNow();
     });
 
     $('sort-select').addEventListener('change', function () {
       state.sort = this.value || 'name_asc';
       state.page = 1;
-      loadProducts();
-    });
-
-    $('btn-refresh-list').addEventListener('click', function () {
-      invalidateCachedEtags();
-      loadSummaryAndProducts();
+      refreshInventoryNow();
     });
 
     $('btn-prev-page').addEventListener('click', function () {
       if (state.page > 1) {
         state.page--;
-        loadProducts();
+        refreshInventoryNow();
       }
     });
 
     $('btn-next-page').addEventListener('click', function () {
       if (state.page < state.totalPages) {
         state.page++;
-        loadProducts();
+        refreshInventoryNow();
       }
     });
 
@@ -1386,10 +1400,14 @@
     });
 
     // Drawer
-    $('btn-close-drawer').addEventListener('click', closeDrawer);
-    $('btn-drawer-cancel').addEventListener('click', closeDrawer);
+    $('btn-close-drawer').addEventListener('click', function () { closeDrawer(); });
+    $('btn-drawer-cancel').addEventListener('click', function () { closeDrawer(); });
     $('product-drawer-backdrop').addEventListener('click', function (e) {
       if (e.target === this) closeDrawer();
+    });
+    $('drawer-product-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      saveDrawerProduct();
     });
     $('btn-drawer-save').addEventListener('click', saveDrawerProduct);
     $('btn-drawer-delete').addEventListener('click', function () {
