@@ -26,10 +26,12 @@
     pendingUploadSlot: -1,
     summaryEtag: '',
     productsEtag: '',
-    productsCacheKey: ''
+    productsCacheKey: '',
+    categoriesSignature: ''
   };
 
   var sseSource = null;
+  var peerChannel = null;
   var sseReconnectTimer = null;
   var sseBackoffMs = 1500;
   var sseRefreshTimer = null;
@@ -220,6 +222,55 @@
     renderSummary(data);
   }
 
+  function renderCategoryOptions(categories) {
+    if (!Array.isArray(categories)) return;
+    var parts = [];
+    for (var i = 0; i < categories.length; i++) {
+      var item = categories[i];
+      if (!item || !item.name) continue;
+      parts.push(String(item.name) + '\u0000' + String(Number(item.count) || 0));
+    }
+    var signature = parts.join('\u0001');
+    if (signature === state.categoriesSignature) {
+      return;
+    }
+    state.categoriesSignature = signature;
+
+    var catSel = $('filter-category');
+    if (catSel) {
+      var prevVal = state.category || 'all';
+      var html = '<option value="all">全部類別</option>';
+      var hasPrev = prevVal === 'all';
+      for (var j = 0; j < categories.length; j++) {
+        var c = categories[j];
+        if (!c || !c.name) continue;
+        if (c.name === prevVal) hasPrev = true;
+        html +=
+          '<option value="' +
+          escapeHtml(c.name) +
+          '">' +
+          escapeHtml(c.name) +
+          ' (' +
+          (Number(c.count) || 0) +
+          ')</option>';
+      }
+      catSel.innerHTML = html;
+      catSel.value = hasPrev ? prevVal : 'all';
+      state.category = catSel.value || 'all';
+    }
+
+    var catList = $('category-options-list');
+    if (catList) {
+      var listHtml = '';
+      for (var k = 0; k < categories.length; k++) {
+        var catItem = categories[k];
+        if (!catItem || !catItem.name) continue;
+        listHtml += '<option value="' + escapeHtml(catItem.name) + '"></option>';
+      }
+      catList.innerHTML = listHtml;
+    }
+  }
+
   function renderSummary(s) {
     if (!s) return;
     var totalVal = Number(s.totalInventoryValue) || 0;
@@ -231,27 +282,7 @@
     $('kpi-out-stock').textContent = formatCount(s.outOfStockCount);
     $('kpi-expiry-alert').textContent = formatCount(s.expiringAlertCount);
 
-    var catSel = $('filter-category');
-    if (catSel && Array.isArray(s.categories)) {
-      var prevVal = state.category || 'all';
-      var html = '<option value="all">全部類別</option>';
-      for (var i = 0; i < s.categories.length; i++) {
-        var c = s.categories[i];
-        html +=
-          '<option value="' +
-          escapeHtml(c.name) +
-          '">' +
-          escapeHtml(c.name) +
-          ' (' +
-          c.count +
-          ')</option>';
-      }
-      catSel.innerHTML = html;
-      catSel.value = Array.from(catSel.options).some(function (o) { return o.value === prevVal; })
-        ? prevVal
-        : 'all';
-      state.category = catSel.value || 'all';
-    }
+    renderCategoryOptions(s.categories);
     syncKpiActiveCards();
   }
 
@@ -1095,7 +1126,20 @@
       } else if (state.activeView === 'telemetry') {
         loadTelemetry();
       }
-    }, 200);
+    }, 80);
+  }
+
+  function applySseCategories(ev) {
+    if (!ev || !ev.data) return null;
+    try {
+      var parsed = JSON.parse(ev.data);
+      if (parsed && parsed.payload && Array.isArray(parsed.payload.categories)) {
+        renderCategoryOptions(parsed.payload.categories);
+      }
+      return parsed;
+    } catch (_) {
+      return null;
+    }
   }
 
   function setSseUiState(online, label) {
@@ -1106,6 +1150,20 @@
       pill.classList.toggle('offline', !online);
     }
     if (txt) txt.textContent = label;
+  }
+
+  function connectBroadcastChannel() {
+    if (typeof BroadcastChannel === 'undefined' || peerChannel) return;
+    try {
+      peerChannel = new BroadcastChannel('vision_pos_edge_sync');
+      peerChannel.onmessage = function (ev) {
+        if (ev.data && ev.data.type === 'state_updated' && state.auth.authenticated) {
+          scheduleCoalescedRefresh();
+        }
+      };
+    } catch (_) {
+      peerChannel = null;
+    }
   }
 
   function connectSSE() {
@@ -1128,13 +1186,15 @@
         setSseUiState(true, '即時同步中');
       };
 
-      es.addEventListener('init', function () {
+      es.addEventListener('init', function (ev) {
         sseBackoffMs = 1500;
         setSseUiState(true, '即時同步中');
+        applySseCategories(ev);
       });
 
-      var onMutateEvent = function () {
+      var onMutateEvent = function (ev) {
         setSseUiState(true, '即時同步中');
+        applySseCategories(ev);
         scheduleCoalescedRefresh();
       };
       es.addEventListener('product_upserted', onMutateEvent);
@@ -1681,9 +1741,22 @@
     });
 
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden && state.auth.authenticated && !sseSource) {
-        connectSSE();
+      if (!document.hidden && state.auth.authenticated) {
+        if (!sseSource) connectSSE();
+        invalidateCachedEtags();
+        if (state.activeView === 'inventory') {
+          loadSummaryAndProducts();
+        } else {
+          loadSummary();
+        }
       }
+    });
+
+    window.addEventListener('pagehide', function () {
+      if (peerChannel && typeof peerChannel.close === 'function') {
+        try { peerChannel.close(); } catch (_) {}
+      }
+      peerChannel = null;
     });
   }
 
@@ -1692,6 +1765,7 @@
     bindEvents();
     var ok = await checkAuthStatus();
     if (ok) {
+      connectBroadcastChannel();
       connectSSE();
       await loadSummaryAndProducts();
     }

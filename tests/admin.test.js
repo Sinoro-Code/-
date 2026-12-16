@@ -88,6 +88,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('kpi-total-profit'), false);
     assert.equal(html.includes('kpi-expiry-sub'), false);
     assert.ok(html.includes('placeholder="輸入 品名/價格/成本 搜尋"'));
+    assert.ok(html.includes('id="category-options-list"'));
     assert.ok(html.includes('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-all') < html.indexOf('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-cost') < html.indexOf('kpi-card-value'));
@@ -104,6 +105,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('compositionend'));
     assert.ok(jsText.includes('productsRequestSeq'));
     assert.ok(jsText.includes('applySearchQueryNow'));
+    assert.ok(jsText.includes('renderCategoryOptions'));
+    assert.ok(jsText.includes('applySseCategories'));
+    assert.ok(jsText.includes('vision_pos_edge_sync'));
     assert.equal(jsText.includes('kpi-total-units'), false);
     assert.equal(jsText.includes('kpi-total-profit'), false);
     assert.equal(jsText.includes('kpi-expiry-sub'), false);
@@ -710,6 +714,169 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     } finally {
       delete process.env.GDRIVE_API_BASE;
       await new Promise((resolve) => mockDriveServer.close(resolve));
+    }
+  });
+
+  it('real-time syncs frontend-created, edited, bulk-synced, and deleted categories over lite SSE without ghost categories', async () => {
+    await fetch(`${baseUrl}/api/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ products: [] })
+    });
+
+    const events = [];
+    const waiters = [];
+    const pushEvent = (evt) => {
+      events.push(evt);
+      for (let i = waiters.length - 1; i >= 0; i--) {
+        if (waiters[i].pred(evt)) {
+          const w = waiters.splice(i, 1)[0];
+          clearTimeout(w.timer);
+          w.resolve(evt);
+        }
+      }
+    };
+    const nextEvent = (pred) => {
+      const existing = events.find(pred);
+      if (existing) {
+        events.splice(events.indexOf(existing), 1);
+        return Promise.resolve(existing);
+      }
+      return new Promise((resolve, reject) => {
+        const waiter = {
+          pred,
+          resolve: (evt) => {
+            const idx = events.indexOf(evt);
+            if (idx >= 0) events.splice(idx, 1);
+            resolve(evt);
+          },
+          timer: setTimeout(() => {
+            const wIdx = waiters.indexOf(waiter);
+            if (wIdx >= 0) waiters.splice(wIdx, 1);
+            reject(new Error('Timed out waiting for SSE category event'));
+          }, 2000)
+        };
+        waiters.push(waiter);
+      });
+    };
+
+    let sseReq;
+    try {
+      const initPromise = nextEvent((e) => e.event === 'init');
+
+      await new Promise((resolve, reject) => {
+        sseReq = http.get(`${baseUrl}/api/events?deviceType=Admin-Web&lite=1`, (res) => {
+          assert.equal(res.statusCode, 200);
+          let buf = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            buf += chunk;
+            let sepIdx;
+            while ((sepIdx = buf.indexOf('\n\n')) !== -1) {
+              const rawFrame = buf.slice(0, sepIdx);
+              buf = buf.slice(sepIdx + 2);
+              let evName = 'message';
+              const dataLines = [];
+              for (const line of rawFrame.split('\n')) {
+                if (line.startsWith(':')) continue;
+                if (line.startsWith('event:')) evName = line.slice(6).trim();
+                else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+              }
+              if (dataLines.length > 0) {
+                pushEvent({ event: evName, data: JSON.parse(dataLines.join('\n')) });
+              }
+            }
+          });
+          resolve();
+        });
+        sseReq.on('error', reject);
+      });
+
+      const initEv = await initPromise;
+      assert.equal(initEv.data.payload.lite, true);
+      assert.deepEqual(initEv.data.payload.categories, []);
+
+      // 1. Frontend registers product with brand-new category (trimmed)
+      const upsertWaiter = nextEvent(
+        (e) =>
+          e.event === 'product_upserted' &&
+          e.data.payload.product &&
+          e.data.payload.product.id === 'cat-1'
+      );
+      const createRes = await fetch(`${baseUrl}/api/products`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'cat-1',
+          name: '抹茶蛋糕',
+          category: '  手作甜點  ',
+          price: 120,
+          cost: 50,
+          stock: 6
+        })
+      });
+      assert.equal(createRes.status, 201);
+      const upsertEv = await upsertWaiter;
+      assert.equal(upsertEv.data.payload.lite, true);
+      assert.equal(upsertEv.data.payload.product.category, '手作甜點');
+      assert.equal(upsertEv.data.payload.product.descriptors, undefined);
+      assert.deepEqual(upsertEv.data.payload.categories, [{ name: '手作甜點', count: 1 }]);
+
+      // 2. Editing category in-place removes old category cleanly (zero ghost category)
+      const patchWaiter = nextEvent(
+        (e) =>
+          e.event === 'product_upserted' &&
+          e.data.payload.product &&
+          e.data.payload.product.category === '季節限定'
+      );
+      const patchRes = await fetch(`${baseUrl}/api/products/cat-1`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category: '季節限定' })
+      });
+      assert.equal(patchRes.status, 200);
+      const patchEv = await patchWaiter;
+      assert.deepEqual(patchEv.data.payload.categories, [{ name: '季節限定', count: 1 }]);
+
+      // 3. Bulk outbox sync adds second category without sending full products array to lite SSE
+      const bulkWaiter = nextEvent(
+        (e) =>
+          e.event === 'products_synced' &&
+          Array.isArray(e.data.payload.categories) &&
+          e.data.payload.categories.length === 2
+      );
+      const bulkRes = await fetch(`${baseUrl}/api/products/bulk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          products: [
+            { id: 'cat-2', name: '芒果雪花冰', category: '冰品', price: 150, cost: 60, stock: 5 }
+          ]
+        })
+      });
+      assert.equal(bulkRes.status, 200);
+      const bulkEv = await bulkWaiter;
+      assert.equal(bulkEv.data.payload.lite, true);
+      assert.equal(bulkEv.data.payload.products, undefined);
+      assert.deepEqual(
+        bulkEv.data.payload.categories.map((c) => c.name).sort(),
+        ['冰品', '季節限定']
+      );
+
+      // 4. Deleting product removes category from live menu & summary
+      const delWaiter = nextEvent(
+        (e) => e.event === 'product_deleted' && e.data.payload.id === 'cat-1'
+      );
+      const delRes = await fetch(`${baseUrl}/api/products/cat-1`, { method: 'DELETE' });
+      assert.equal(delRes.status, 200);
+      const delEv = await delWaiter;
+      assert.deepEqual(delEv.data.payload.categories, [{ name: '冰品', count: 1 }]);
+
+      const sumRes = await (await fetch(`${baseUrl}/api/admin/summary`)).json();
+      assert.deepEqual(sumRes.categories, [{ name: '冰品', count: 1 }]);
+    } finally {
+      for (const w of waiters) clearTimeout(w.timer);
+      if (sseReq) sseReq.destroy();
     }
   });
 });

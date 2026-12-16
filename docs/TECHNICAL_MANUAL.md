@@ -123,7 +123,7 @@ sequenceDiagram
 1. **防毀損寫入鏈**：所有異動透過 `scheduleSave()` 進行 150 ms 去抖動非同步寫入，流程為「寫入 `store.json.tmp` → 複製原 `store.json` 為滾動備份 `store.json.bak` → 原子 `rename` 取代主檔」。若啟動時 `store.json` 格式損毀，會自動封存為 `store.json.corrupt.<timestamp>` 並由 `store.json.bak` 無縫復原。
 2. **交易帳本獨立追加**：POS 結帳訂單（最近 200 筆存於 `store.json`）同時附加寫入每日帳本 `data/orders-YYYY-MM-DD.jsonl`，支援無限天數歷史訂單累積與全量匯出。
 3. **O(1) `CatalogIndex`**：
-   - 維護 `byId`、`bySku`（小寫正規化）、`byBarcode`、`nameLowerById`（正規化品名）與 `categories` 計數表，任何變更遞增單調版次 `revision` 並立即失效快取。
+   - 維護 `byId`、`bySku`（小寫正規化）、`byBarcode`、`nameLowerById`（正規化品名）以及 `categoryById`/`skuById`/`barcodeById` 反向追蹤表與 `categories` 計數表（提供 `getCategories()` 即時輸出排序類別清單），任何就地修改或刪除皆能零殘留遞增單調版次 `revision` 並立即失效快取。
    - **精簡列投影（`toAdminRow`）**：管理總表 API 預設剔除 `descriptors`、`neuralDescriptors`、`photoDescriptorSlots`、`photoNeuralSlots`、`photoFullSlots`、`photoSlots` 六項龐大陣列，僅回傳列示所需欄位與計數（`photoCount`、`descriptorCount`、`neuralCount`），實測 1,000 筆商品搜尋與分頁 `< 50 ms`。
    - **版次感知預壓縮回應快取**：`/api/admin/summary` 與 `/api/admin/products` 最多快取 64 組查詢結果，預先生成 `raw`、Brotli（品質 4）與 Gzip（等級 6）緩衝區及弱驗證 `ETag`（格式 `W/"rev-<revision>-<sha1-8>"`）；命中 `If-None-Match` 直接回傳 `304 Not Modified`（`0.1 ms` 級延遲）。
 4. **環形效能監控（`LatencyTracker`）**：固定配置 `Float64Array(256)` 環形樣本（無動態記憶體增長），即時統計 P50 / P95 / 平均 / 最大處理時間與事件迴圈延遲（Event Loop Lag），並對每個 API 回應附加 `Server-Timing: app;dur=<ms>` 與 `X-Cache: HIT|MISS`。
@@ -156,7 +156,7 @@ sequenceDiagram
 
 | 方法與路徑 | 說明 | 重點參數 / 回傳欄位 |
 | :--- | :--- | :--- |
-| `GET /api/events` | SSE 即時事件推播串流 | Query：`deviceId`、`deviceType`、`lite=1`（`lite=1` 時 `init` 事件略過 `products`/`orders` 陣列，大幅減少後台連線負載）。<br>推播事件：`init`、`product_upserted`、`product_deleted`、`products_synced`、`checkout_completed`、`devices_updated`、`gdrive_status`。 |
+| `GET /api/events` | SSE 即時事件推播串流 | Query：`deviceId`、`deviceType`、`lite=1`（`lite=1` 時 `init` 及所有異動推播僅傳送輕量 `{ lite: true, revision, categories }`，略過完整 `products`/`orders` 陣列，並即時同步後台類別選單）。<br>推播事件：`init`、`product_upserted`、`product_deleted`、`products_synced`、`checkout_completed`、`devices_updated`、`gdrive_status`。 |
 | `GET /api/state` | 取得完整狀態與記憶體遙測 | 回傳 `products`、最近 50 筆 `orders`、`connectedClients`、`serverTelemetry`。 |
 | `POST /api/seed` | 初始化或強制覆寫商品清單 | Body：`{ products, force? }`。 |
 | `POST /api/products` | 新增或依 `id`/`virtualPresetId` 更新商品 | Body 須含 `name`；會自動外置 `photoFullSlots` 並剝除 `_f32*` 暫存欄位，預設 `descriptorVersion: 5`。 |
@@ -222,6 +222,7 @@ sequenceDiagram
 1. **庫存總表**：
    - **KPI 預警快篩**：點選上方「庫存商品」、「庫存成本」、「庫銷總值」、「低庫預警」、「無庫預警」或「效期預警」卡片，會檢視對應指標並直接切換下方清單篩選條件；其中數量類卡片（「庫存商品」、「低庫預警」、「無庫預警」、「效期預警」）統一以 **`件`** 為單位顯示，金額類卡片（「庫存成本」、「庫銷總值」）則以 **`NT$`** 顯示。
    - **依類別即時搜尋（品名／價格／成本）**：搜尋框（提示詞 `輸入 品名/價格/成本 搜尋`）會於目前選取的類別範圍內即時過濾渲染下方商品清單；輸入文字比對商品品名，輸入數字則精準比對售價或成本（支援 `NT$`／全形數字與 `價格:`、`成本:` 明確前綴，且整合中文輸入法組字完成即時觸發與請求序號防錯亂機制）。
+   - **類別選單即時同步**：當於前台註冊新類別或修改商品類別時，後端透過 `lite=1` SSE 與同瀏覽器 `BroadcastChannel` 即時推播最新排序類別清單，零延遲更新上方類別篩選選單（`#filter-category`）與詳情抽屜類別自動補全清單（`#category-options-list`）。
    - **鍵盤快捷操作**：在任何非輸入焦點按下 **`/`** 快速跳至搜尋欄；編輯儲存格時按 **`Enter`** 送出儲存、按 **`Escape`** 取消並還原原值（亦自動關閉燈箱或詳情抽屜）。
    - **極速盤點與行內修改**：存量欄支援 `-` / `+` 一鍵增減（樂觀即時更新，失敗自動回滾），售價、成本、存量與效期皆可直接點擊進入行內編輯。
    - **批次操作**：勾選左側方框即浮現批次工具列（增減庫存、指定庫存、設安全庫存、變更類別、批次刪除）。

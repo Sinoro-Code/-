@@ -223,18 +223,48 @@ function buildBackupSnapshot() {
   };
 }
 
+function normalizeCategory(val, fallback = '一般商品') {
+  return String(val || '').trim() || fallback;
+}
+
 // Active SSE Clients for instant cross-device synchronization
 const sseClients = new Set();
 
-function broadcastEvent(type, payload) {
-  const message = `event: ${type}\ndata: ${JSON.stringify({
-    type,
-    timestamp: Date.now(),
-    payload
-  })}\n\n`;
+function buildLiteSyncPayload(extra = {}) {
+  return {
+    lite: true,
+    revision: catalogIndex.revision,
+    categories: catalogIndex.getCategories(store.products),
+    ...extra
+  };
+}
+
+function broadcastEvent(type, payload, litePayload) {
+  let fullMessage = null;
+  let liteMessage = null;
+  const ts = Date.now();
   for (const res of sseClients) {
     try {
-      res.write(message);
+      const useLite = Boolean(res._isLiteStream && litePayload !== undefined);
+      if (useLite) {
+        if (liteMessage === null) {
+          liteMessage = `event: ${type}\ndata: ${JSON.stringify({
+            type,
+            timestamp: ts,
+            payload: litePayload
+          })}\n\n`;
+        }
+        res.write(liteMessage);
+      } else {
+        if (fullMessage === null) {
+          fullMessage = `event: ${type}\ndata: ${JSON.stringify({
+            type,
+            timestamp: ts,
+            payload
+          })}\n\n`;
+        }
+        res.write(fullMessage);
+      }
     } catch (_) {
       sseClients.delete(res);
     }
@@ -464,14 +494,14 @@ const server = http.createServer(async (req, res) => {
 
     sseClients.add(res);
 
-    // Send initial state snapshot immediately on connect (skip redundant catalog payload for lite=1 admin console)
+    // Send initial state snapshot immediately on connect (include live categories for lite=1 admin console)
     const isLiteStream = urlObj.searchParams.get('lite') === '1';
+    res._isLiteStream = isLiteStream;
     const initPayload = isLiteStream
-      ? {
-          lite: true,
+      ? buildLiteSyncPayload({
           connectedClients: sseClients.size,
           deviceNodes: Object.values(store.deviceNodes)
-        }
+        })
       : {
           products: store.products,
           orders: store.orders.slice(0, 50),
@@ -538,7 +568,7 @@ const server = http.createServer(async (req, res) => {
         store.version = 2;
         catalogIndex.rebuild(store.products);
         scheduleSave();
-        broadcastEvent('products_synced', { products: store.products });
+        broadcastEvent('products_synced', { products: store.products }, buildLiteSyncPayload());
       }
       return sendJSON(res, 200, { ok: true, products: store.products });
     } catch (err) {
@@ -567,6 +597,10 @@ const server = http.createServer(async (req, res) => {
             ...existing,
             ...product,
             id: existing.id,
+            category:
+              product.category !== undefined
+                ? normalizeCategory(product.category)
+                : normalizeCategory(existing.category),
             price: Number(product.price ?? existing.price),
             cost: Number(product.cost ?? existing.cost ?? 0),
             stock: Number(product.stock ?? existing.stock),
@@ -597,7 +631,13 @@ const server = http.createServer(async (req, res) => {
         store.products[existingIdx] = updated;
         catalogIndex.onProductUpsert(updated, store.products);
         scheduleSave();
-        broadcastEvent('product_upserted', { product: updated });
+        broadcastEvent(
+          'product_upserted',
+          { product: updated },
+          buildLiteSyncPayload({
+            product: { id: updated.id, category: updated.category, updatedAt: updated.updatedAt }
+          })
+        );
         return sendJSON(res, 200, { ok: true, product: updated, mode: 'updated' });
       } else {
         const newProduct = externalizeProductMedia(
@@ -606,7 +646,7 @@ const server = http.createServer(async (req, res) => {
             sku: product.sku || ('SKU-' + String(store.products.length + 101).padStart(4, '0')),
             barcode: product.barcode || '',
             name: String(product.name).trim(),
-            category: product.category || '一般商品',
+            category: normalizeCategory(product.category),
             price: Number(product.price) || 0,
             cost: Number(product.cost) || 0,
             stock: hasFiniteNumber(product.stock) ? Number(product.stock) : 10,
@@ -635,7 +675,13 @@ const server = http.createServer(async (req, res) => {
         store.products.unshift(newProduct);
         catalogIndex.onProductUpsert(newProduct, store.products);
         scheduleSave();
-        broadcastEvent('product_upserted', { product: newProduct });
+        broadcastEvent(
+          'product_upserted',
+          { product: newProduct },
+          buildLiteSyncPayload({
+            product: { id: newProduct.id, category: newProduct.category, updatedAt: newProduct.updatedAt }
+          })
+        );
         return sendJSON(res, 201, { ok: true, product: newProduct, mode: 'created' });
       }
     } catch (err) {
@@ -662,7 +708,7 @@ const server = http.createServer(async (req, res) => {
       if (hasFiniteNumber(body.minStock)) product.minStock = Math.max(0, Number(body.minStock));
       if (typeof body.expiryDate === 'string') product.expiryDate = body.expiryDate.trim();
       if (typeof body.name === 'string' && body.name.trim()) product.name = body.name.trim();
-      if (typeof body.category === 'string') product.category = body.category.trim() || '一般商品';
+      if (typeof body.category === 'string') product.category = normalizeCategory(body.category);
       if (typeof body.sku === 'string') product.sku = body.sku.trim();
       if (typeof body.barcode === 'string') product.barcode = body.barcode.trim();
       if (typeof body.unit === 'string') product.unit = body.unit.trim() || '件';
@@ -694,7 +740,13 @@ const server = http.createServer(async (req, res) => {
 
       catalogIndex.onProductUpsert(product, store.products);
       scheduleSave();
-      broadcastEvent('product_upserted', { product });
+      broadcastEvent(
+        'product_upserted',
+        { product },
+        buildLiteSyncPayload({
+          product: { id: product.id, category: product.category, updatedAt: product.updatedAt }
+        })
+      );
       return sendJSON(res, 200, { ok: true, product });
     } catch (err) {
       return sendError(res, err, 400);
@@ -724,6 +776,10 @@ const server = http.createServer(async (req, res) => {
                 ...existing,
                 ...item,
                 id: existing.id,
+                category:
+                  item.category !== undefined
+                    ? normalizeCategory(item.category)
+                    : normalizeCategory(existing.category),
                 price: hasFiniteNumber(item.price) ? Number(item.price) : (Number(existing.price) || 0),
                 cost: hasFiniteNumber(item.cost) ? Number(item.cost) : (Number(existing.cost) || 0),
                 stock: hasStock ? Number(item.stock) : (Number(existing.stock) || 0),
@@ -758,7 +814,7 @@ const server = http.createServer(async (req, res) => {
                 sku: item.sku || ('SKU-' + String(store.products.length + 101).padStart(4, '0')),
                 barcode: item.barcode || '',
                 name: String(item.name).trim(),
-                category: item.category || '一般商品',
+                category: normalizeCategory(item.category),
                 price: Number(item.price) || 0,
                 cost: Number(item.cost) || 0,
                 stock: hasStock ? Number(item.stock) : 10,
@@ -788,7 +844,7 @@ const server = http.createServer(async (req, res) => {
       }
       catalogIndex.rebuild(store.products);
       scheduleSave();
-      broadcastEvent('products_synced', { products: store.products });
+      broadcastEvent('products_synced', { products: store.products }, buildLiteSyncPayload());
       return sendJSON(res, 200, { ok: true, upsertedCount, products: store.products });
     } catch (err) {
       return sendError(res, err, 400);
@@ -808,7 +864,7 @@ const server = http.createServer(async (req, res) => {
     const [removed] = store.products.splice(idx, 1);
     catalogIndex.onProductDelete(removed.id, store.products);
     scheduleSave();
-    broadcastEvent('product_deleted', { id: removed.id });
+    broadcastEvent('product_deleted', { id: removed.id }, buildLiteSyncPayload({ id: removed.id }));
     return sendJSON(res, 200, { ok: true, id: removed.id });
   }
 
@@ -897,10 +953,14 @@ const server = http.createServer(async (req, res) => {
       // Durable unlimited daily JSONL append log (data/orders-YYYY-MM-DD.jsonl)
       appendOrderJsonl(order);
       scheduleSave();
-      broadcastEvent('checkout_completed', {
-        order,
-        updatedProducts
-      });
+      broadcastEvent(
+        'checkout_completed',
+        {
+          order,
+          updatedProducts
+        },
+        buildLiteSyncPayload({ orderId: order.id })
+      );
 
       return sendJSON(res, 201, { ok: true, order, updatedProducts });
     } catch (err) {
@@ -1027,10 +1087,14 @@ const server = http.createServer(async (req, res) => {
       store.updatedAt = Date.now();
       catalogIndex.rebuild(store.products);
       flushDiskWriteSync();
-      broadcastEvent('products_synced', {
-        products: store.products,
-        orders: store.orders.slice(0, 50)
-      });
+      broadcastEvent(
+        'products_synced',
+        {
+          products: store.products,
+          orders: store.orders.slice(0, 50)
+        },
+        buildLiteSyncPayload()
+      );
       return sendJSON(res, 200, {
         ok: true,
         restoredProducts: store.products.length,
@@ -1057,7 +1121,7 @@ const server = http.createServer(async (req, res) => {
       store.orders = [];
       catalogIndex.rebuild(store.products);
       scheduleSave();
-      broadcastEvent('products_synced', { products: store.products, orders: [] });
+      broadcastEvent('products_synced', { products: store.products, orders: [] }, buildLiteSyncPayload());
       return sendJSON(res, 200, { ok: true, products: store.products });
     } catch (err) {
       return sendError(res, err, 400);
@@ -1259,7 +1323,7 @@ const server = http.createServer(async (req, res) => {
             if (item.name) matched.name = item.name;
             if (item.sku !== undefined) matched.sku = item.sku;
             if (item.barcode !== undefined) matched.barcode = item.barcode;
-            if (item.category !== undefined) matched.category = item.category || '一般商品';
+            if (item.category !== undefined) matched.category = normalizeCategory(item.category);
             if (item.price !== undefined) matched.price = item.price;
             if (item.cost !== undefined) matched.cost = item.cost;
             if (item.stock !== undefined) matched.stock = item.stock;
@@ -1276,7 +1340,7 @@ const server = http.createServer(async (req, res) => {
               sku: item.sku || ('SKU-' + String(store.products.length + 101).padStart(4, '0')),
               barcode: item.barcode || '',
               name: item.name,
-              category: item.category || '一般商品',
+              category: normalizeCategory(item.category),
               price: item.price !== undefined ? item.price : 0,
               cost: item.cost !== undefined ? item.cost : 0,
               stock: item.stock !== undefined ? item.stock : 0,
@@ -1307,7 +1371,7 @@ const server = http.createServer(async (req, res) => {
 
         catalogIndex.rebuild(store.products);
         scheduleSave();
-        broadcastEvent('products_synced', { products: store.products });
+        broadcastEvent('products_synced', { products: store.products }, buildLiteSyncPayload());
         return sendJSON(res, 200, {
           ok: true,
           created,
@@ -1357,7 +1421,7 @@ const server = http.createServer(async (req, res) => {
             } else if (action === 'set_min_stock') {
               p.minStock = Math.max(0, numVal);
             } else if (action === 'set_category') {
-              p.category = String(body.value || '').trim() || '一般商品';
+              p.category = normalizeCategory(body.value);
             }
             p.updatedAt = now;
             affectedCount++;
@@ -1366,7 +1430,7 @@ const server = http.createServer(async (req, res) => {
 
         catalogIndex.rebuild(store.products);
         scheduleSave();
-        broadcastEvent('products_synced', { products: store.products });
+        broadcastEvent('products_synced', { products: store.products }, buildLiteSyncPayload());
         return sendJSON(res, 200, { ok: true, action, affectedCount });
       } catch (err) {
         return sendError(res, err, 400);
@@ -1413,7 +1477,13 @@ const server = http.createServer(async (req, res) => {
 
           catalogIndex.onProductUpsert(product, store.products);
           scheduleSave();
-          broadcastEvent('product_upserted', { product });
+          broadcastEvent(
+            'product_upserted',
+            { product },
+            buildLiteSyncPayload({
+              product: { id: product.id, category: product.category, updatedAt: product.updatedAt }
+            })
+          );
 
           const row = catalogIndex.toAdminRow(product);
           return sendJSON(res, 200, {
@@ -1475,7 +1545,13 @@ const server = http.createServer(async (req, res) => {
         product.updatedAt = Date.now();
         catalogIndex.onProductUpsert(product, store.products);
         scheduleSave();
-        broadcastEvent('product_upserted', { product });
+        broadcastEvent(
+          'product_upserted',
+          { product },
+          buildLiteSyncPayload({
+            product: { id: product.id, category: product.category, updatedAt: product.updatedAt }
+          })
+        );
 
         const row = catalogIndex.toAdminRow(product);
         return sendJSON(res, 200, {
@@ -1610,10 +1686,14 @@ const server = http.createServer(async (req, res) => {
         catalogIndex.rebuild(store.products);
         flushDiskWriteSync();
         gdriveSync.lastSyncedUpdatedAt = store.updatedAt;
-        broadcastEvent('products_synced', {
-          products: store.products,
-          orders: store.orders.slice(0, 50)
-        });
+        broadcastEvent(
+          'products_synced',
+          {
+            products: store.products,
+            orders: store.orders.slice(0, 50)
+          },
+          buildLiteSyncPayload()
+        );
         return sendJSON(res, 200, {
           ok: true,
           restoredProducts: store.products.length,
