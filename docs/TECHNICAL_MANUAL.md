@@ -181,7 +181,7 @@ sequenceDiagram
 | `POST /api/admin/auth/login` | PIN 碼登入簽發 Cookie | Body：`{ pin }`；失敗 8 次後回 `429`。 |
 | `POST /api/admin/auth/logout` | 登出並清除 Session Cookie | 立即刪除伺服器 Session 並設 `Max-Age=0`。 |
 | `GET /api/admin/summary` | 取得統計 KPI 與類別分佈 | Query：`warnDays`（預設 `30`）。回傳 `totalProducts`、`totalStockUnits`、`totalInventoryValue`、`totalInventoryCost`、`lowStockCount`、`outOfStockCount`、`expiredCount`、`expiringSoonCount`、`expiringAlertCount`、`noPhotoCount`、`categories`、`revision`（含 ETag 304 快取）。 |
-| `GET /api/admin/products` | 高速索引搜尋、篩選、排序與分頁 | Query：`q`（於所選 `category` 範圍內依 **品名／價格／成本** 搜尋：品名為模糊子字串比對、純數字精準比對售價或成本，另支援 `價格:數值` / `成本:數值` 明確前綴）、`category`、`filter`（`all` \| `low_stock` \| `out_of_stock` \| `expiring` \| `expired` \| `no_photo`）、`sort`（`updated_desc` \| `name_asc` \| `stock_asc` \| `stock_desc` \| `price_desc` \| `price_asc` \| `expiry_asc`）、`page`（預設 1）、`limit`（1–200，預設 50）、`warnDays`（預設 30）、`includeThumb`（`0`/`false` 可省略縮圖）。 |
+| `GET /api/admin/products` | 高速索引搜尋、篩選、排序與分頁 | Query：`q`（於所選 `category` 範圍內依 **品名／價格／成本** 搜尋：品名為模糊子字串比對、純數字精準比對售價或成本，另支援 `價格:數值` / `成本:數值` 明確前綴）、`category`、`filter`（`all` \| `low_stock` \| `out_of_stock` \| `expiring` \| `expired` \| `no_photo`）、`sort`（預設 `name_asc` \| `cost_desc` \| `cost_asc` \| `stock_asc` \| `stock_desc` \| `price_desc` \| `price_asc` \| `expiry_asc` \| `updated_desc`）、`page`（預設 1）、`limit`（1–200，預設 50）、`warnDays`（預設 30）、`includeThumb`（`0`/`false` 可省略縮圖）。 |
 | `GET /api/admin/products/:id` | 取得單筆完整詳情與 10 格圖址 | Query：`includeDescriptors=1` 可附帶原始視覺與神經向量陣列。 |
 | `PATCH /api/admin/products/batch` | 批次原子更新或刪除 | Body：`{ ids: [...], action, value }`。`action` 支援 `adjust_stock`、`set_stock`、`set_min_stock`、`set_category`、`delete`。 |
 | `POST /api/admin/products/:id/photos` | 上傳／替換單一相片槽位 | Body：`{ slotIndex: 0..9, fullDataUrl, thumbDataUrl }`；高解析圖外置至 `data/media/`，槽位 0 或原無主圖時自動同步 `thumbnail`。 |
@@ -222,7 +222,8 @@ sequenceDiagram
 1. **庫存總表**：
    - **KPI 預警快篩**：點選上方「庫存商品」、「庫存成本」、「庫銷總值」、「低庫預警」、「無庫預警」或「效期預警」卡片，會檢視對應指標並直接切換下方清單篩選條件；其中數量類卡片（「庫存商品」、「低庫預警」、「無庫預警」、「效期預警」）統一以 **`件`** 為單位顯示，金額類卡片（「庫存成本」、「庫銷總值」）則以 **`NT$`** 顯示。
    - **依類別即時搜尋（品名／價格／成本）**：搜尋框（提示詞 `輸入 品名/價格/成本 搜尋`）會於目前選取的類別範圍內即時過濾渲染下方商品清單；輸入文字比對商品品名，輸入數字則精準比對售價或成本（支援 `NT$`／全形數字與 `價格:`、`成本:` 明確前綴，且整合中文輸入法組字完成即時觸發與請求序號防錯亂機制）。
-   - **類別選單即時同步**：當於前台註冊新類別或修改商品類別時，後端透過 `lite=1` SSE 與同瀏覽器 `BroadcastChannel` 即時推播最新排序類別清單，零延遲更新上方類別篩選選單（`#filter-category`）與詳情抽屜類別自動補全清單（`#category-options-list`）。
+   - **類別選單即時同步**：當於前台註冊新類別或修改商品類別時，後端透過 `lite=1` SSE 與同瀏覽器 `BroadcastChannel` 即時推播最新排序類別清單，零延遲更新上方類別篩選選單（`#filter-category`，僅顯示乾淨類別名稱）與詳情抽屜類別自動補全清單（`#category-options-list`）。
+   - **精簡狀態篩選、排序與自動分頁**：狀態選單與上方預警卡片命名一致（「低庫預警」、「無庫預警」、「效期預警」）；排序預設採用「品名排序」，並支援「成本由多到少」、「成本由少到多」、「效期由近到遠」等選項；每頁固定顯示 `50` 筆，僅於商品超過 1 頁時自動顯示上一頁／下一頁與頁碼列。
    - **鍵盤快捷操作**：在任何非輸入焦點按下 **`/`** 快速跳至搜尋欄；編輯儲存格時按 **`Enter`** 送出儲存、按 **`Escape`** 取消並還原原值（亦自動關閉燈箱或詳情抽屜）。
    - **極速盤點與行內修改**：存量欄支援 `-` / `+` 一鍵增減（樂觀即時更新，失敗自動回滾），售價、成本、存量與效期皆可直接點擊進入行內編輯。
    - **批次操作**：勾選左側方框即浮現批次工具列（增減庫存、指定庫存、設安全庫存、變更類別、批次刪除）。

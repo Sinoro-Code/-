@@ -89,6 +89,27 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('kpi-expiry-sub'), false);
     assert.ok(html.includes('placeholder="輸入 品名/價格/成本 搜尋"'));
     assert.ok(html.includes('id="category-options-list"'));
+    assert.ok(html.includes('<option value="low_stock">低庫預警</option>'));
+    assert.ok(html.includes('<option value="out_of_stock">無庫預警</option>'));
+    assert.ok(html.includes('<option value="expiring">效期預警</option>'));
+    assert.equal(html.includes('已過期商品'), false);
+    assert.equal(html.includes('無實拍相片'), false);
+    assert.equal(html.includes('低庫存預警'), false);
+    assert.equal(html.includes('零庫存缺貨'), false);
+    assert.equal(html.includes('效期預警 (30天內/逾期)'), false);
+    assert.ok(html.includes('<option value="name_asc" selected>品名排序</option>'));
+    assert.ok(html.includes('<option value="cost_desc">成本由多到少</option>'));
+    assert.ok(html.includes('<option value="cost_asc">成本由少到多</option>'));
+    assert.ok(html.includes('<option value="expiry_asc">效期由近到遠</option>'));
+    assert.equal(html.includes('最近更新優先'), false);
+    assert.equal(html.includes('品名排序 (A→Z)'), false);
+    assert.equal(html.includes('效期最近優先'), false);
+    assert.equal(html.includes('limit-select'), false);
+    assert.ok(html.includes('class="pagination-bar hidden" id="pagination-bar"'));
+    assert.ok(html.indexOf('value="name_asc"') < html.indexOf('value="cost_desc"'));
+    assert.ok(html.indexOf('value="cost_desc"') < html.indexOf('value="cost_asc"'));
+    assert.ok(html.indexOf('value="cost_asc"') < html.indexOf('value="stock_asc"'));
+    assert.ok(html.indexOf('value="stock_asc"') < html.indexOf('value="expiry_asc"'));
     assert.ok(html.includes('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-all') < html.indexOf('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-cost') < html.indexOf('kpi-card-value'));
@@ -108,6 +129,10 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('renderCategoryOptions'));
     assert.ok(jsText.includes('applySseCategories'));
     assert.ok(jsText.includes('vision_pos_edge_sync'));
+    assert.ok(jsText.includes("sort: 'name_asc'"));
+    assert.ok(jsText.includes('state.totalPages > 1'));
+    assert.equal(jsText.includes('limit-select'), false);
+    assert.equal(jsText.includes("c.name) +\n          ' ('"), false);
     assert.equal(jsText.includes('kpi-total-units'), false);
     assert.equal(jsText.includes('kpi-total-profit'), false);
     assert.equal(jsText.includes('kpi-expiry-sub'), false);
@@ -395,6 +420,27 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     // 6. All-category query includes matching products across both categories
     const allCatRes = await (await fetch(`${baseUrl}/api/admin/products?category=all&q=65`)).json();
     assert.deepEqual(allCatRes.items.map((x) => x.id).sort(), ['c-1', 'c-3', 'c-7']);
+
+    // 7. Cost sorting (cost_desc / cost_asc) and default name_asc + limit=50 pagination behavior
+    const costDescRes = await (await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&sort=cost_desc`)).json();
+    assert.deepEqual(
+      costDescRes.items.map((x) => x.cost),
+      [128, 35, 28, 28, 20, 0]
+    );
+    const costAscRes = await (await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}&sort=cost_asc`)).json();
+    assert.deepEqual(
+      costAscRes.items.map((x) => x.cost),
+      [0, 20, 28, 28, 35, 128]
+    );
+
+    const defaultRes = await (await fetch(`${baseUrl}/api/admin/products?category=${drinkCat}`)).json();
+    assert.equal(defaultRes.limit, 50);
+    assert.equal(defaultRes.totalPages, 1);
+    const sortedNames = defaultRes.items.map((x) => x.name);
+    assert.deepEqual(
+      sortedNames,
+      sortedNames.slice().sort((a, b) => a.localeCompare(b, 'zh-Hant'))
+    );
   });
 
   it('supports atomic batch updates, CSV formula-safe export, and RFC 4180 CSV import', async () => {

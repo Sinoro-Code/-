@@ -11,7 +11,7 @@
     q: '',
     category: 'all',
     filter: 'all',
-    sort: 'updated_desc',
+    sort: 'name_asc',
     page: 1,
     limit: 50,
     total: 0,
@@ -228,7 +228,7 @@
     for (var i = 0; i < categories.length; i++) {
       var item = categories[i];
       if (!item || !item.name) continue;
-      parts.push(String(item.name) + '\u0000' + String(Number(item.count) || 0));
+      parts.push(String(item.name));
     }
     var signature = parts.join('\u0001');
     if (signature === state.categoriesSignature) {
@@ -250,9 +250,7 @@
           escapeHtml(c.name) +
           '">' +
           escapeHtml(c.name) +
-          ' (' +
-          (Number(c.count) || 0) +
-          ')</option>';
+          '</option>';
       }
       catSel.innerHTML = html;
       catSel.value = hasPrev ? prevVal : 'all';
@@ -448,6 +446,12 @@
   }
 
   function renderPagination() {
+    var bar = $('pagination-bar');
+    var hasMultiplePages = state.totalPages > 1;
+    if (bar) {
+      bar.classList.toggle('hidden', !hasMultiplePages);
+    }
+    if (!hasMultiplePages) return;
     $('page-indicator').textContent = '第 ' + state.page + ' / ' + state.totalPages + ' 頁';
     $('btn-prev-page').disabled = state.page <= 1;
     $('btn-next-page').disabled = state.page >= state.totalPages;
@@ -1335,13 +1339,7 @@
     });
 
     $('sort-select').addEventListener('change', function () {
-      state.sort = this.value || 'updated_desc';
-      state.page = 1;
-      loadProducts();
-    });
-
-    $('limit-select').addEventListener('change', function () {
-      state.limit = Number(this.value) || 50;
+      state.sort = this.value || 'name_asc';
       state.page = 1;
       loadProducts();
     });

@@ -107,26 +107,19 @@
           </select>
           <select id="filter-status" class="control-select" aria-label="依狀態篩選">
             <option value="all">全部狀態</option>
-            <option value="low_stock">低庫存預警</option>
-            <option value="out_of_stock">零庫存缺貨</option>
-            <option value="expiring">效期預警 (30天內/逾期)</option>
-            <option value="expired">已過期商品</option>
-            <option value="no_photo">無實拍相片</option>
+            <option value="low_stock">低庫預警</option>
+            <option value="out_of_stock">無庫預警</option>
+            <option value="expiring">效期預警</option>
           </select>
           <select id="sort-select" class="control-select" aria-label="排序方式">
-            <option value="updated_desc">最近更新優先</option>
-            <option value="name_asc">品名排序 (A→Z)</option>
+            <option value="name_asc" selected>品名排序</option>
+            <option value="cost_desc">成本由多到少</option>
+            <option value="cost_asc">成本由少到多</option>
             <option value="stock_asc">庫存由少到多</option>
             <option value="stock_desc">庫存由多到少</option>
             <option value="price_desc">售價由高到低</option>
             <option value="price_asc">售價由低到高</option>
-            <option value="expiry_asc">效期最近優先</option>
-          </select>
-          <select id="limit-select" class="control-select compact" aria-label="每頁筆數">
-            <option value="25">25 筆/頁</option>
-            <option value="50" selected>50 筆/頁</option>
-            <option value="100">100 筆/頁</option>
-            <option value="200">200 筆/頁</option>
+            <option value="expiry_asc">效期由近到遠</option>
           </select>
           <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-list" title="重新整理清單">重整</button>
         </div>
@@ -168,7 +161,7 @@
         </div>
       </div>
 
-      <div class="pagination-bar">
+      <div class="pagination-bar hidden" id="pagination-bar">
         <div class="pagination-controls">
           <button type="button" class="btn btn-secondary btn-sm" id="btn-prev-page" disabled>上一頁</button>
           <span class="page-indicator" id="page-indicator">第 1 / 1 頁</span>

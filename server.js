@@ -1248,7 +1248,7 @@ const server = http.createServer(async (req, res) => {
       const q = urlObj.searchParams.get('q') || '';
       const category = urlObj.searchParams.get('category') || 'all';
       const filter = urlObj.searchParams.get('filter') || 'all';
-      const sort = urlObj.searchParams.get('sort') || 'updated_desc';
+      const sort = urlObj.searchParams.get('sort') || 'name_asc';
       const page = Math.max(1, Number(urlObj.searchParams.get('page') || 1));
       const limit = Math.max(1, Math.min(200, Number(urlObj.searchParams.get('limit') || 50)));
       const warnDays = Math.max(0, Number(urlObj.searchParams.get('warnDays') || 30));
