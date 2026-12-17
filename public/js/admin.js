@@ -22,6 +22,7 @@
     drawerProductId: null,
     drawerMode: 'edit',
     drawerProduct: null,
+    drawerSelectedSlot: 0,
     pendingUploadSlot: -1,
     summaryEtag: '',
     productsEtag: '',
@@ -41,6 +42,7 @@
   var activeActionCallback = null;
   var contextMenuItem = null;
   var contextMenuRowEl = null;
+  var slotContextIndex = -1;
 
   function $(id) {
     return document.getElementById(id);
@@ -511,23 +513,23 @@
       state.drawerMode = 'edit';
       state.drawerProductId = p.id;
       state.drawerProduct = p;
+      state.drawerSelectedSlot = 0;
 
-      $('drawer-title').textContent = '編輯商品與相片';
-      $('drawer-meta-line').textContent = 'ID: ' + p.id + ' · 更新於 ' + formatTime(p.updatedAt);
-      $('drawer-cv-badge').textContent =
-        '視覺特徵 ' + (p.descriptorCount || 0) + ' · 神經向量 ' + (p.neuralCount || 0);
+      var nameInp = $('edit-name');
+      if (nameInp && typeof nameInp.closest === 'function') {
+        var nameGrp = nameInp.closest('.input-inline-group');
+        if (nameGrp) nameGrp.classList.remove('field-invalid');
+      }
 
       $('edit-id').value = p.id || '';
       $('edit-name').value = p.name || '';
-      $('edit-category').value = p.category || '';
       $('edit-price').value = p.price != null ? p.price : 0;
-      $('edit-cost').value = p.cost != null ? p.cost : 0;
       $('edit-stock').value = p.stock != null ? p.stock : 0;
-      $('edit-min-stock').value = p.minStock != null ? p.minStock : 5;
       $('edit-expiry').value = p.expiryDate || '';
+      $('edit-cost').value = p.cost != null ? p.cost : 0;
+      $('edit-category').value = p.category || '';
       $('edit-spec').value = p.spec || '';
 
-      $('btn-drawer-delete').classList.remove('hidden');
       $('drawer-photo-grid').classList.remove('hidden');
       renderDrawerPhotoGrid(p);
 
@@ -540,6 +542,7 @@
   }
 
   function closeDrawer(options) {
+    closeSlotContextMenu();
     var backdrop = $('product-drawer-backdrop');
     var wasOpen = backdrop && !backdrop.classList.contains('hidden');
     if (backdrop) backdrop.classList.add('hidden');
@@ -551,7 +554,7 @@
 
   function renderDrawerPhotoGrid(p) {
     var grid = $('drawer-photo-grid');
-    if (!grid) return;
+    if (!grid || !p) return;
     var fullSlots = Array.isArray(p.photoFullSlots) ? p.photoFullSlots : [];
     var thumbSlots = Array.isArray(p.photoSlots) ? p.photoSlots : [];
     var html = [];
@@ -559,26 +562,74 @@
     for (var i = 0; i < 10; i++) {
       var fullSrc = safeImgSrc(fullSlots[i] || thumbSlots[i] || '');
       var thumbSrc = safeImgSrc(thumbSlots[i] || fullSlots[i] || '');
+      var focusedCls = state.drawerSelectedSlot === i ? ' focused' : '';
       if (thumbSrc) {
         html.push(
-          '<div class="photo-slot" data-slot="' + i + '">' +
-            '<span class="slot-num">' + (i + 1) + '</span>' +
-            '<img src="' + escapeHtml(thumbSrc) + '" data-full="' + escapeHtml(fullSrc) + '" class="slot-img" alt="第 ' + (i + 1) + ' 張相片" />' +
-            '<div class="slot-controls">' +
-              '<button type="button" class="slot-btn" data-slot-act="upload" data-slot="' + i + '">更換</button>' +
-              '<button type="button" class="slot-btn del" data-slot-act="remove" data-slot="' + i + '">刪除</button>' +
-            '</div>' +
+          '<div class="reg-photo-slot has-photo' + focusedCls + '" data-slot-index="' + i + '">' +
+            '<img src="' + escapeHtml(thumbSrc) + '" data-full="' + escapeHtml(fullSrc) + '" alt="商品縮圖 ' + (i + 1) + '" />' +
           '</div>'
         );
       } else {
         html.push(
-          '<div class="photo-slot empty" data-slot-act="upload" data-slot="' + i + '">' +
-            '<span class="slot-num">' + (i + 1) + '</span>' +
+          '<div class="reg-photo-slot' + focusedCls + '" data-slot-index="' + i + '">' +
+            '<span class="reg-slot-num">' + (i + 1) + '</span>' +
           '</div>'
         );
       }
     }
     grid.innerHTML = html.join('');
+  }
+
+  function closeSlotContextMenu() {
+    var menu = $('slot-context-menu');
+    if (menu) menu.classList.add('hidden');
+    slotContextIndex = -1;
+  }
+
+  function openSlotContextMenu(slotIdx, clientX, clientY) {
+    var menu = $('slot-context-menu');
+    if (!menu || slotIdx < 0 || slotIdx >= 10) return;
+    closeSlotContextMenu();
+    slotContextIndex = slotIdx;
+
+    menu.classList.remove('hidden');
+    var pad = 8;
+    var menuW = menu.offsetWidth || 148;
+    var menuH = menu.offsetHeight || 84;
+    var maxX = Math.max(pad, (window.innerWidth || 0) - menuW - pad);
+    var maxY = Math.max(pad, (window.innerHeight || 0) - menuH - pad);
+    var left = Math.min(Math.max(pad, Number(clientX) || 0), maxX);
+    var top = Math.min(Math.max(pad, Number(clientY) || 0), maxY);
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+  }
+
+  async function deletePhotoSlot(slot) {
+    if (!state.drawerProductId || slot < 0 || slot >= 10) return;
+    invalidateCachedEtags();
+    var res = await apiFetch(
+      '/api/admin/products/' + encodeURIComponent(state.drawerProductId) + '/photos/' + slot,
+      { method: 'DELETE' }
+    );
+    var data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || '刪除相片失敗');
+    state.drawerProduct = data.product;
+    renderDrawerPhotoGrid(data.product);
+    loadSummaryAndProducts();
+    showToast('已清除第 ' + (slot + 1) + ' 號相片槽位');
+  }
+
+  function confirmDeletePhotoSlot(slot) {
+    if (slot < 0 || slot >= 10) return;
+    openActionModal({
+      title: '確認刪除相片',
+      desc: '確定要刪除第 ' + (slot + 1) + ' 格相片嗎？',
+      confirmLabel: '確認刪除',
+      danger: true,
+      onConfirm: async function () {
+        await deletePhotoSlot(slot);
+      }
+    });
   }
 
   function resizeImageForSlot(file) {
@@ -628,21 +679,30 @@
     });
   }
 
+  function parseNumericField(raw) {
+    var cleaned = String(raw == null ? '' : raw).replace(/[,\s]/g, '').trim();
+    var num = Number(cleaned);
+    return Number.isFinite(num) ? num : 0;
+  }
+
   async function saveDrawerProduct() {
-    var name = $('edit-name').value.trim();
+    var nameInp = $('edit-name');
+    var nameGrp = nameInp && typeof nameInp.closest === 'function' ? nameInp.closest('.input-inline-group') : null;
+    var name = nameInp ? nameInp.value.trim() : '';
     if (!name) {
+      if (nameGrp) nameGrp.classList.add('field-invalid');
       showToast('商品名稱為必填', true);
-      $('edit-name').focus();
+      if (nameInp) nameInp.focus();
       return;
     }
+    if (nameGrp) nameGrp.classList.remove('field-invalid');
 
     var payload = {
       name: name,
       category: $('edit-category').value.trim() || '一般商品',
-      price: Math.max(0, Number($('edit-price').value) || 0),
-      cost: Math.max(0, Number($('edit-cost').value) || 0),
-      stock: Math.max(0, Math.floor(Number($('edit-stock').value) || 0)),
-      minStock: Math.max(0, Math.floor(Number($('edit-min-stock').value) || 0)),
+      price: Math.max(0, parseNumericField($('edit-price').value)),
+      cost: Math.max(0, parseNumericField($('edit-cost').value)),
+      stock: Math.max(0, Math.floor(parseNumericField($('edit-stock').value))),
       expiryDate: $('edit-expiry').value.trim(),
       spec: $('edit-spec').value.trim()
     };
@@ -1118,7 +1178,6 @@
     });
 
     // Drawer
-    $('btn-close-drawer').addEventListener('click', function () { closeDrawer(); });
     $('btn-drawer-cancel').addEventListener('click', function () { closeDrawer(); });
     $('product-drawer-backdrop').addEventListener('click', function (e) {
       if (e.target === this) closeDrawer();
@@ -1128,46 +1187,187 @@
       saveDrawerProduct();
     });
     $('btn-drawer-save').addEventListener('click', saveDrawerProduct);
-    $('btn-drawer-delete').addEventListener('click', function () {
-      if (state.drawerProduct) confirmDeleteProduct(state.drawerProduct);
+    $('edit-name').addEventListener('input', function () {
+      var grp = typeof this.closest === 'function' ? this.closest('.input-inline-group') : null;
+      if (grp && this.value.trim()) grp.classList.remove('field-invalid');
     });
 
-    // 10-slot photo grid actions
-    $('drawer-photo-grid').addEventListener('click', async function (e) {
-      var actBtn = e.target.closest('[data-slot-act]');
-      if (actBtn) {
-        var act = actBtn.getAttribute('data-slot-act');
-        var slot = Number(actBtn.getAttribute('data-slot'));
-        if (act === 'upload') {
-          state.pendingUploadSlot = slot;
+    // 10-slot photo grid actions (click empty -> upload, double-click -> preview, 500ms long-press or right-click -> replace/delete)
+    var photoGrid = $('drawer-photo-grid');
+    if (photoGrid) {
+      var slotPressTimer = null;
+      var slotPressEl = null;
+      var slotPressStartX = 0;
+      var slotPressStartY = 0;
+      var slotLongPressFired = false;
+      var slotLastTapTime = 0;
+      var slotLastTapIdx = -1;
+
+      function cancelSlotPress() {
+        if (slotPressTimer) {
+          clearTimeout(slotPressTimer);
+          slotPressTimer = null;
+        }
+        if (slotPressEl) {
+          slotPressEl.classList.remove('pressing');
+          slotPressEl = null;
+        }
+      }
+
+      function startSlotPress(slotEl, clientX, clientY) {
+        cancelSlotPress();
+        slotLongPressFired = false;
+        if (!slotEl || !slotEl.classList.contains('has-photo')) return;
+        var idx = Number(slotEl.getAttribute('data-slot-index'));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= 10) return;
+        slotPressStartX = clientX;
+        slotPressStartY = clientY;
+        slotPressEl = slotEl;
+        slotPressEl.classList.add('pressing');
+        slotPressTimer = setTimeout(function () {
+          slotPressTimer = null;
+          slotLongPressFired = true;
+          slotLastTapTime = 0;
+          slotLastTapIdx = -1;
+          if (slotPressEl) slotPressEl.classList.remove('pressing');
+          slotPressEl = null;
+          confirmDeletePhotoSlot(idx);
+        }, 500);
+      }
+
+      function moveSlotPress(clientX, clientY) {
+        if (!slotPressTimer) return;
+        if (Math.abs(clientX - slotPressStartX) > 14 || Math.abs(clientY - slotPressStartY) > 14) {
+          cancelSlotPress();
+        }
+      }
+
+      photoGrid.addEventListener('touchstart', function (e) {
+        if (!e || !e.touches || e.touches.length !== 1) return;
+        var tEl = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+        var slotEl = tEl && typeof tEl.closest === 'function' ? tEl.closest('.reg-photo-slot[data-slot-index]') : null;
+        if (!slotEl) return;
+        startSlotPress(slotEl, e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      photoGrid.addEventListener('touchmove', function (e) {
+        if (!slotPressTimer || !e || !e.touches || e.touches.length !== 1) return;
+        moveSlotPress(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      photoGrid.addEventListener('touchend', cancelSlotPress);
+      photoGrid.addEventListener('touchcancel', cancelSlotPress);
+
+      photoGrid.addEventListener('mousedown', function (e) {
+        if (!e || e.button !== 0) return;
+        var tEl = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+        var slotEl = tEl && typeof tEl.closest === 'function' ? tEl.closest('.reg-photo-slot[data-slot-index]') : null;
+        if (!slotEl) return;
+        startSlotPress(slotEl, e.clientX, e.clientY);
+      });
+      photoGrid.addEventListener('mousemove', function (e) {
+        if (!slotPressTimer) return;
+        moveSlotPress(e.clientX, e.clientY);
+      });
+      photoGrid.addEventListener('mouseup', cancelSlotPress);
+      photoGrid.addEventListener('mouseleave', cancelSlotPress);
+
+      photoGrid.addEventListener('click', function (e) {
+        if (slotLongPressFired) {
+          slotLongPressFired = false;
+          return;
+        }
+        var tEl = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+        var slotEl = tEl && typeof tEl.closest === 'function' ? tEl.closest('.reg-photo-slot[data-slot-index]') : null;
+        if (!slotEl) return;
+        var idx = Number(slotEl.getAttribute('data-slot-index'));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= 10) return;
+
+        closeSlotContextMenu();
+        state.drawerSelectedSlot = idx;
+        var allSlots = photoGrid.querySelectorAll('.reg-photo-slot');
+        for (var k = 0; k < allSlots.length; k++) {
+          allSlots[k].classList.toggle('focused', Number(allSlots[k].getAttribute('data-slot-index')) === idx);
+        }
+
+        if (slotEl.classList.contains('has-photo')) {
+          var now = Date.now();
+          var img = slotEl.querySelector('img');
+          if (img && slotLastTapIdx === idx && now - slotLastTapTime <= 320) {
+            slotLastTapTime = 0;
+            slotLastTapIdx = -1;
+            openLightbox(img.getAttribute('data-full') || img.src, img.alt);
+          } else {
+            slotLastTapTime = now;
+            slotLastTapIdx = idx;
+          }
+        } else {
+          slotLastTapTime = 0;
+          slotLastTapIdx = -1;
+          state.pendingUploadSlot = idx;
           var fileInp = $('slot-file-input');
-          fileInp.value = '';
-          fileInp.click();
-        } else if (act === 'remove' && state.drawerProductId) {
-          try {
-            invalidateCachedEtags();
-            var res = await apiFetch(
-              '/api/admin/products/' + encodeURIComponent(state.drawerProductId) + '/photos/' + slot,
-              { method: 'DELETE' }
-            );
-            var data = await res.json();
-            if (!res.ok || !data.ok) throw new Error(data.error || '刪除相片失敗');
-            state.drawerProduct = data.product;
-            renderDrawerPhotoGrid(data.product);
-            loadSummaryAndProducts();
-            showToast('已清除第 ' + (slot + 1) + ' 號相片槽位');
-          } catch (err) {
-            showToast(err.message || '刪除相片失敗', true);
+          if (fileInp) {
+            fileInp.value = '';
+            fileInp.click();
           }
         }
-        return;
-      }
+      });
 
-      var img = e.target.closest('.slot-img');
-      if (img) {
-        openLightbox(img.getAttribute('data-full') || img.src, img.alt);
+      photoGrid.addEventListener('contextmenu', function (e) {
+        var tEl = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+        var slotEl = tEl && typeof tEl.closest === 'function' ? tEl.closest('.reg-photo-slot[data-slot-index]') : null;
+        if (!slotEl || !slotEl.classList.contains('has-photo')) {
+          closeSlotContextMenu();
+          return;
+        }
+        var idx = Number(slotEl.getAttribute('data-slot-index'));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= 10) {
+          closeSlotContextMenu();
+          return;
+        }
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        state.drawerSelectedSlot = idx;
+        var allSlots = photoGrid.querySelectorAll('.reg-photo-slot');
+        for (var k = 0; k < allSlots.length; k++) {
+          allSlots[k].classList.toggle('focused', Number(allSlots[k].getAttribute('data-slot-index')) === idx);
+        }
+        openSlotContextMenu(idx, e.clientX, e.clientY);
+      });
+    }
+
+    $('btn-slot-ctx-upload').addEventListener('click', function () {
+      var slot = slotContextIndex;
+      closeSlotContextMenu();
+      if (slot >= 0 && slot < 10) {
+        state.pendingUploadSlot = slot;
+        var fileInp = $('slot-file-input');
+        if (fileInp) {
+          fileInp.value = '';
+          fileInp.click();
+        }
       }
     });
+    $('btn-slot-ctx-delete').addEventListener('click', function () {
+      var slot = slotContextIndex;
+      closeSlotContextMenu();
+      if (slot >= 0 && slot < 10) {
+        confirmDeletePhotoSlot(slot);
+      }
+    });
+    document.addEventListener('mousedown', function (e) {
+      var slotMenu = $('slot-context-menu');
+      if (slotMenu && !slotMenu.classList.contains('hidden') && !slotMenu.contains(e.target)) {
+        closeSlotContextMenu();
+      }
+    });
+    document.addEventListener('contextmenu', function (e) {
+      var slotMenu = $('slot-context-menu');
+      if (slotMenu && !slotMenu.classList.contains('hidden') && !slotMenu.contains(e.target)) {
+        closeSlotContextMenu();
+      }
+    });
+    window.addEventListener('scroll', closeSlotContextMenu, { passive: true });
+    window.addEventListener('resize', closeSlotContextMenu);
+    window.addEventListener('blur', closeSlotContextMenu);
 
     $('slot-file-input').addEventListener('change', async function () {
       var file = this.files && this.files[0];
@@ -1191,6 +1391,7 @@
         var data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.error || '上傳相片失敗');
         state.drawerProduct = data.product;
+        state.drawerSelectedSlot = slot;
         renderDrawerPhotoGrid(data.product);
         loadSummaryAndProducts();
         showToast('第 ' + (slot + 1) + ' 號相片已外置壓縮並儲存');
@@ -1491,7 +1692,9 @@
           $('search-input').focus();
         }
       } else if (e.key === 'Escape') {
-        if ($('row-context-menu') && !$('row-context-menu').classList.contains('hidden')) {
+        if ($('slot-context-menu') && !$('slot-context-menu').classList.contains('hidden')) {
+          closeSlotContextMenu();
+        } else if ($('row-context-menu') && !$('row-context-menu').classList.contains('hidden')) {
           closeRowContextMenu();
         } else if (!$('lightbox-modal').classList.contains('hidden')) {
           closeLightbox();

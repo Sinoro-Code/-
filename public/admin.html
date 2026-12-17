@@ -389,75 +389,66 @@
     </section>
   </main>
 
-  <!-- Slide-over Product Detail & 10-Slot Photo Manager Drawer -->
+  <!-- Product Edit Page Overlay (Identical visual styling to APP #view-form-modal) -->
   <div id="product-drawer-backdrop" class="drawer-backdrop hidden" role="presentation">
-    <aside id="product-drawer" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
-      <header class="drawer-header">
-        <div>
-          <h2 id="drawer-title">商品詳情與相片管理</h2>
-          <p class="drawer-sub mono" id="drawer-meta-line">--</p>
-        </div>
-        <button type="button" class="btn-icon" id="btn-close-drawer" aria-label="關閉詳情面板">&times;</button>
-      </header>
-
-      <div class="drawer-body">
-        <div class="drawer-section">
-          <div class="section-head">
-            <h3>基本庫存欄位</h3>
-            <span class="fingerprint-badge" id="drawer-cv-badge">視覺特徵 -- · 神經向量 --</span>
+    <div id="product-drawer" class="edit-modal-shell" role="dialog" aria-modal="true" aria-label="編輯商品">
+      <div class="edit-panel">
+        <div class="edit-panel-body">
+          <!-- Ten-Grid Photo Section (Top, identical to APP .reg-capture-bar + .reg-photo-grid) -->
+          <div class="reg-capture-bar" id="drawer-photos-section">
+            <div class="reg-photo-grid" id="drawer-photo-grid" aria-label="商品縮圖十宮格"></div>
+            <input type="file" id="slot-file-input" accept="image/*" class="hidden" />
           </div>
-          <form id="drawer-product-form" class="form-grid-2">
-            <input type="hidden" id="edit-id" />
-            <div class="field-group full">
-              <label class="field-label" for="edit-name">品名 <span class="req">*</span></label>
-              <input type="text" id="edit-name" class="control-input" required />
+
+          <!-- Inline-Label Product Edit Form (Identical order & styling to APP #register-product-form) -->
+          <form id="drawer-product-form" class="form-grid" novalidate>
+            <input type="hidden" id="edit-id" value="" />
+
+            <div class="form-field full input-inline-group">
+              <label class="form-label-inline" for="edit-name">品名</label>
+              <input type="text" id="edit-name" class="input-control-inline" value="" required />
             </div>
-            <div class="field-group">
-              <label class="field-label" for="edit-category">類別</label>
-              <input type="text" id="edit-category" class="control-input" list="category-options-list" placeholder="一般商品" />
+
+            <div class="form-field input-inline-group">
+              <label class="form-label-inline" for="edit-price">價格</label>
+              <input type="text" inputmode="decimal" id="edit-price" class="input-control-inline" value="" />
+            </div>
+
+            <div class="form-field input-inline-group">
+              <label class="form-label-inline" for="edit-stock">存量</label>
+              <input type="text" inputmode="numeric" id="edit-stock" class="input-control-inline" value="" />
+            </div>
+
+            <div class="form-field input-inline-group">
+              <label class="form-label-inline" for="edit-expiry">效期</label>
+              <input type="text" id="edit-expiry" class="input-control-inline" value="" />
+            </div>
+
+            <div class="form-field input-inline-group">
+              <label class="form-label-inline" for="edit-cost">成本</label>
+              <input type="text" inputmode="decimal" id="edit-cost" class="input-control-inline" value="" />
+            </div>
+
+            <div class="form-field full input-inline-group">
+              <label class="form-label-inline" for="edit-category">類別</label>
+              <input type="text" id="edit-category" class="input-control-inline" list="category-options-list" value="" />
               <datalist id="category-options-list"></datalist>
             </div>
-            <div class="field-group">
-              <label class="field-label" for="edit-expiry">效期 (YYYY-MM-DD)</label>
-              <input type="text" id="edit-expiry" class="control-input mono" placeholder="2027-12-31" />
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="edit-price">售價 (NT$)</label>
-              <input type="number" step="0.01" min="0" id="edit-price" class="control-input mono" />
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="edit-cost">成本 (NT$)</label>
-              <input type="number" step="0.01" min="0" id="edit-cost" class="control-input mono" />
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="edit-stock">存量</label>
-              <input type="number" min="0" step="1" id="edit-stock" class="control-input mono" />
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="edit-min-stock">安全庫存預警線</label>
-              <input type="number" min="0" step="1" id="edit-min-stock" class="control-input mono" />
-            </div>
-            <div class="field-group full">
-              <label class="field-label" for="edit-spec">規格 / 備註</label>
-              <textarea id="edit-spec" class="control-textarea" rows="2"></textarea>
+
+            <div class="form-field full input-inline-group input-inline-textarea">
+              <label class="form-label-inline" for="edit-spec">備註</label>
+              <textarea id="edit-spec" class="input-control-inline" rows="2"></textarea>
             </div>
           </form>
         </div>
-
-        <div class="drawer-section" id="drawer-photos-section">
-          <div class="photo-slots-grid" id="drawer-photo-grid"></div>
-          <input type="file" id="slot-file-input" accept="image/*" class="hidden" />
-        </div>
       </div>
 
-      <footer class="drawer-footer">
-        <button type="button" class="btn btn-danger btn-sm" id="btn-drawer-delete">刪除商品</button>
-        <div class="drawer-footer-right">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-drawer-cancel">取消</button>
-          <button type="button" class="btn btn-primary btn-sm" id="btn-drawer-save">儲存變更</button>
-        </div>
-      </footer>
-    </aside>
+      <!-- Bottom Corner Pill Buttons (Identical to APP edit-mode: 左「取消」 / 右「存檔」) -->
+      <div class="edit-modal-actions">
+        <button type="button" class="edit-pill-btn cancel" id="btn-drawer-cancel">取消</button>
+        <button type="button" class="edit-pill-btn save" id="btn-drawer-save">存檔</button>
+      </div>
+    </div>
   </div>
 
   <!-- PIN Login Gate Overlay -->
@@ -509,6 +500,26 @@
       <span>編輯</span>
     </button>
     <button type="button" class="row-context-item danger" id="btn-row-ctx-delete" data-ctx-action="delete" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 6h18"></path>
+        <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+        <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+      </svg>
+      <span>刪除</span>
+    </button>
+  </div>
+
+  <!-- Photo Slot Right-Click Context Menu (更換 / 刪除) -->
+  <div id="slot-context-menu" class="row-context-menu hidden" role="menu" aria-label="相片槽位操作選單">
+    <button type="button" class="row-context-item" id="btn-slot-ctx-upload" data-slot-ctx-action="upload" role="menuitem">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="17 8 12 3 7 8"></polyline>
+        <line x1="12" y1="3" x2="12" y2="15"></line>
+      </svg>
+      <span>更換</span>
+    </button>
+    <button type="button" class="row-context-item danger" id="btn-slot-ctx-delete" data-slot-ctx-action="delete" role="menuitem">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M3 6h18"></path>
         <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
