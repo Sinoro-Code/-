@@ -521,6 +521,7 @@
       $('edit-stock').value = p.stock != null ? p.stock : 0;
       $('edit-expiry').value = p.expiryDate || '';
       $('edit-cost').value = p.cost != null ? p.cost : 0;
+      $('edit-min-stock').value = p.minStock != null ? p.minStock : 5;
       $('edit-category').value = p.category || '';
       $('edit-spec').value = p.spec || '';
 
@@ -697,6 +698,7 @@
       price: Math.max(0, parseNumericField($('edit-price').value)),
       cost: Math.max(0, parseNumericField($('edit-cost').value)),
       stock: Math.max(0, Math.floor(parseNumericField($('edit-stock').value))),
+      minStock: Math.max(0, Math.floor(parseNumericField($('edit-min-stock').value))),
       expiryDate: $('edit-expiry').value.trim(),
       spec: $('edit-spec').value.trim()
     };

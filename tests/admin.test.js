@@ -135,8 +135,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('id="edit-name"'));
     assert.ok(html.includes('id="edit-category"'));
     assert.ok(html.includes('id="edit-price"'));
-    assert.ok(html.includes('id="edit-cost"'));
     assert.ok(html.includes('id="edit-stock"'));
+    assert.ok(html.includes('id="edit-cost"'));
+    assert.ok(html.includes('id="edit-min-stock"'));
     assert.ok(html.includes('id="edit-expiry"'));
     assert.ok(html.includes('id="edit-spec"'));
     assert.ok(html.includes('id="drawer-photo-grid"'));
@@ -146,6 +147,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('reg-capture-bar'));
     assert.ok(html.includes('reg-photo-grid'));
     assert.ok(html.includes('class="form-grid"'));
+    assert.ok(html.includes('form-field field-name input-inline-group'));
+    assert.ok(html.includes('form-field field-category input-inline-group'));
+    assert.ok(html.includes('form-field full field-spec input-inline-group input-inline-textarea'));
     assert.ok(html.includes('input-inline-group'));
     assert.ok(html.includes('form-label-inline'));
     assert.ok(html.includes('input-control-inline'));
@@ -155,20 +159,21 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('>取消</button>'));
     assert.ok(html.includes('>存檔</button>'));
     assert.ok(html.includes('>品名</label>'));
+    assert.ok(html.includes('>類別</label>'));
     assert.ok(html.includes('>價格</label>'));
     assert.ok(html.includes('>存量</label>'));
-    assert.ok(html.includes('>效期</label>'));
     assert.ok(html.includes('>成本</label>'));
-    assert.ok(html.includes('>類別</label>'));
+    assert.ok(html.includes('>低庫提醒</label>'));
+    assert.ok(html.includes('>效期</label>'));
     assert.ok(html.includes('>備註</label>'));
     assert.ok(html.indexOf('id="drawer-photo-grid"') < html.indexOf('id="drawer-product-form"'));
-    assert.ok(html.indexOf('id="edit-name"') < html.indexOf('id="edit-price"'));
+    assert.ok(html.indexOf('id="edit-name"') < html.indexOf('id="edit-category"'));
+    assert.ok(html.indexOf('id="edit-category"') < html.indexOf('id="edit-price"'));
     assert.ok(html.indexOf('id="edit-price"') < html.indexOf('id="edit-stock"'));
-    assert.ok(html.indexOf('id="edit-stock"') < html.indexOf('id="edit-expiry"'));
-    assert.ok(html.indexOf('id="edit-expiry"') < html.indexOf('id="edit-cost"'));
-    assert.ok(html.indexOf('id="edit-cost"') < html.indexOf('id="edit-category"'));
-    assert.ok(html.indexOf('id="edit-category"') < html.indexOf('id="edit-spec"'));
-    assert.equal(html.includes('edit-min-stock'), false);
+    assert.ok(html.indexOf('id="edit-stock"') < html.indexOf('id="edit-cost"'));
+    assert.ok(html.indexOf('id="edit-cost"') < html.indexOf('id="edit-min-stock"'));
+    assert.ok(html.indexOf('id="edit-min-stock"') < html.indexOf('id="edit-expiry"'));
+    assert.ok(html.indexOf('id="edit-expiry"') < html.indexOf('id="edit-spec"'));
     assert.equal(html.includes('drawer-header'), false);
     assert.equal(html.includes('drawer-title'), false);
     assert.equal(html.includes('drawer-meta-line'), false);
@@ -273,7 +278,8 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(jsText.includes('drawer-cv-badge'), false);
     assert.equal(jsText.includes('btn-close-drawer'), false);
     assert.equal(jsText.includes('btn-drawer-delete'), false);
-    assert.equal(jsText.includes('edit-min-stock'), false);
+    assert.ok(jsText.includes("$('edit-min-stock').value"));
+    assert.ok(jsText.includes('minStock:'));
     assert.equal(jsText.includes('slot-controls'), false);
     assert.equal(jsText.includes('slot-btn'), false);
     assert.equal(jsText.includes('data-action="detail"'), false);
@@ -297,6 +303,18 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(cssText.includes('.reg-capture-bar'));
     assert.ok(cssText.includes('.reg-photo-grid'));
     assert.ok(cssText.includes('.reg-photo-slot'));
+    assert.ok(cssText.includes('grid-template-columns: repeat(2, minmax(0, 1fr));'));
+    assert.ok(cssText.includes('@media (max-width: 599px)'));
+    assert.ok(cssText.includes('#drawer-product-form .field-name'));
+    assert.ok(cssText.includes('#drawer-product-form .field-cost'));
+    assert.ok(cssText.includes('#drawer-product-form .field-stock'));
+    assert.ok(cssText.includes('#drawer-product-form .field-min-stock'));
+    const phoneRuleBlock = cssText.slice(cssText.indexOf('@media (max-width: 599px)'));
+    assert.ok(phoneRuleBlock.includes('grid-template-columns: 1fr;'));
+    assert.ok(phoneRuleBlock.indexOf('.field-cost') < phoneRuleBlock.indexOf('.field-stock'));
+    assert.ok(phoneRuleBlock.indexOf('.field-stock') < phoneRuleBlock.indexOf('.field-min-stock'));
+    assert.ok(phoneRuleBlock.indexOf('.field-min-stock') < phoneRuleBlock.indexOf('.field-expiry'));
+    assert.ok(phoneRuleBlock.indexOf('.field-expiry') < phoneRuleBlock.indexOf('.field-spec'));
     assert.ok(cssText.includes('.input-inline-group'));
     assert.ok(cssText.includes('.form-label-inline'));
     assert.ok(cssText.includes('.input-control-inline'));
@@ -485,6 +503,72 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
 
     const cleanRes = await fetch(`${baseUrl}/api/products/first-photo-p1`, { method: 'DELETE' });
     assert.equal(cleanRes.status, 200);
+  });
+
+  it('updates minStock via product edit endpoint and refreshes low-stock alert summary', async () => {
+    const createRes = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'minstock-p1',
+        name: '低庫提醒測試商品',
+        category: '測試類',
+        price: 120,
+        cost: 60,
+        stock: 8,
+        minStock: 5
+      })
+    });
+    assert.equal(createRes.status, 201);
+
+    const detailBeforeRes = await fetch(`${baseUrl}/api/admin/products/minstock-p1`);
+    assert.equal(detailBeforeRes.status, 200);
+    const detailBefore = await detailBeforeRes.json();
+    assert.equal(detailBefore.product.minStock, 5);
+    assert.equal(detailBefore.product.stockStatus, 'ok');
+
+    const sumBeforeRes = await fetch(`${baseUrl}/api/admin/summary`);
+    assert.equal(sumBeforeRes.status, 200);
+    const sumBefore = await sumBeforeRes.json();
+
+    const patchHighRes = await fetch(`${baseUrl}/api/products/minstock-p1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minStock: 10 })
+    });
+    assert.equal(patchHighRes.status, 200);
+
+    const detailHighRes = await fetch(`${baseUrl}/api/admin/products/minstock-p1`);
+    assert.equal(detailHighRes.status, 200);
+    const detailHigh = await detailHighRes.json();
+    assert.equal(detailHigh.product.minStock, 10);
+    assert.equal(detailHigh.product.stockStatus, 'low');
+
+    const sumHighRes = await fetch(`${baseUrl}/api/admin/summary`);
+    assert.equal(sumHighRes.status, 200);
+    const sumHigh = await sumHighRes.json();
+    assert.equal(sumHigh.lowStockCount, sumBefore.lowStockCount + 1);
+
+    const patchZeroRes = await fetch(`${baseUrl}/api/products/minstock-p1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minStock: 0 })
+    });
+    assert.equal(patchZeroRes.status, 200);
+
+    const detailZeroRes = await fetch(`${baseUrl}/api/admin/products/minstock-p1`);
+    assert.equal(detailZeroRes.status, 200);
+    const detailZero = await detailZeroRes.json();
+    assert.equal(detailZero.product.minStock, 0);
+    assert.equal(detailZero.product.stockStatus, 'ok');
+
+    const sumZeroRes = await fetch(`${baseUrl}/api/admin/summary`);
+    assert.equal(sumZeroRes.status, 200);
+    const sumZero = await sumZeroRes.json();
+    assert.equal(sumZero.lowStockCount, sumBefore.lowStockCount);
+
+    const delRes = await fetch(`${baseUrl}/api/products/minstock-p1`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
   });
 
   it('provides O(1) indexed search, filtering, sorting, pagination, lean rows, ETag 304, and <50ms at 1000 items', async () => {

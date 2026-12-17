@@ -980,7 +980,7 @@ input, textarea, [contenteditable="true"] {
 
 .form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -988,6 +988,7 @@ input, textarea, [contenteditable="true"] {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .form-field.full {
@@ -1000,6 +1001,7 @@ input, textarea, [contenteditable="true"] {
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
   background: var(--bg-canvas);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -1307,8 +1309,32 @@ input, textarea, [contenteditable="true"] {
   }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 599px) {
   .form-grid {
     grid-template-columns: 1fr;
+  }
+  #drawer-product-form .field-name {
+    order: 1;
+  }
+  #drawer-product-form .field-category {
+    order: 2;
+  }
+  #drawer-product-form .field-price {
+    order: 3;
+  }
+  #drawer-product-form .field-cost {
+    order: 4;
+  }
+  #drawer-product-form .field-stock {
+    order: 5;
+  }
+  #drawer-product-form .field-min-stock {
+    order: 6;
+  }
+  #drawer-product-form .field-expiry {
+    order: 7;
+  }
+  #drawer-product-form .field-spec {
+    order: 8;
   }
 }

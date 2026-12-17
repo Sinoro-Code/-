@@ -401,42 +401,47 @@
             <input type="file" id="slot-file-input" accept="image/*" class="hidden" />
           </div>
 
-          <!-- Inline-Label Product Edit Form (Identical order & styling to APP #register-product-form) -->
+          <!-- Inline-Label Product Edit Form (Tablet+ >=600px: 2 equal columns; Non-foldable Phone <=599px: APP single-column order) -->
           <form id="drawer-product-form" class="form-grid" novalidate>
             <input type="hidden" id="edit-id" value="" />
 
-            <div class="form-field full input-inline-group">
+            <div class="form-field field-name input-inline-group">
               <label class="form-label-inline" for="edit-name">品名</label>
               <input type="text" id="edit-name" class="input-control-inline" value="" required />
             </div>
 
-            <div class="form-field input-inline-group">
-              <label class="form-label-inline" for="edit-price">價格</label>
-              <input type="text" inputmode="decimal" id="edit-price" class="input-control-inline" value="" />
-            </div>
-
-            <div class="form-field input-inline-group">
-              <label class="form-label-inline" for="edit-stock">存量</label>
-              <input type="text" inputmode="numeric" id="edit-stock" class="input-control-inline" value="" />
-            </div>
-
-            <div class="form-field input-inline-group">
-              <label class="form-label-inline" for="edit-expiry">效期</label>
-              <input type="text" id="edit-expiry" class="input-control-inline" value="" />
-            </div>
-
-            <div class="form-field input-inline-group">
-              <label class="form-label-inline" for="edit-cost">成本</label>
-              <input type="text" inputmode="decimal" id="edit-cost" class="input-control-inline" value="" />
-            </div>
-
-            <div class="form-field full input-inline-group">
+            <div class="form-field field-category input-inline-group">
               <label class="form-label-inline" for="edit-category">類別</label>
               <input type="text" id="edit-category" class="input-control-inline" list="category-options-list" value="" />
               <datalist id="category-options-list"></datalist>
             </div>
 
-            <div class="form-field full input-inline-group input-inline-textarea">
+            <div class="form-field field-price input-inline-group">
+              <label class="form-label-inline" for="edit-price">價格</label>
+              <input type="text" inputmode="decimal" id="edit-price" class="input-control-inline" value="" />
+            </div>
+
+            <div class="form-field field-stock input-inline-group">
+              <label class="form-label-inline" for="edit-stock">存量</label>
+              <input type="text" inputmode="numeric" id="edit-stock" class="input-control-inline" value="" />
+            </div>
+
+            <div class="form-field field-cost input-inline-group">
+              <label class="form-label-inline" for="edit-cost">成本</label>
+              <input type="text" inputmode="decimal" id="edit-cost" class="input-control-inline" value="" />
+            </div>
+
+            <div class="form-field field-min-stock input-inline-group">
+              <label class="form-label-inline" for="edit-min-stock">低庫提醒</label>
+              <input type="text" inputmode="numeric" id="edit-min-stock" class="input-control-inline" value="" />
+            </div>
+
+            <div class="form-field field-expiry input-inline-group">
+              <label class="form-label-inline" for="edit-expiry">效期</label>
+              <input type="text" id="edit-expiry" class="input-control-inline" value="" />
+            </div>
+
+            <div class="form-field full field-spec input-inline-group input-inline-textarea">
               <label class="form-label-inline" for="edit-spec">備註</label>
               <textarea id="edit-spec" class="input-control-inline" rows="2"></textarea>
             </div>
