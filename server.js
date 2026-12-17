@@ -606,6 +606,9 @@ const server = http.createServer(async (req, res) => {
             cost: Number(product.cost ?? existing.cost ?? 0),
             stock: Number(product.stock ?? existing.stock),
             expiryDate: product.expiryDate !== undefined ? String(product.expiryDate) : (existing.expiryDate || ''),
+            expiryWarnDays: hasFiniteNumber(product.expiryWarnDays)
+              ? Math.max(0, Math.floor(Number(product.expiryWarnDays)))
+              : (hasFiniteNumber(existing.expiryWarnDays) ? Math.max(0, Math.floor(Number(existing.expiryWarnDays))) : 30),
             minStock: hasFiniteNumber(product.minStock)
               ? Number(product.minStock)
               : (hasFiniteNumber(existing.minStock) ? Number(existing.minStock) : 5),
@@ -652,6 +655,9 @@ const server = http.createServer(async (req, res) => {
             cost: Number(product.cost) || 0,
             stock: hasFiniteNumber(product.stock) ? Number(product.stock) : 10,
             expiryDate: product.expiryDate ? String(product.expiryDate).trim() : '',
+            expiryWarnDays: hasFiniteNumber(product.expiryWarnDays)
+              ? Math.max(0, Math.floor(Number(product.expiryWarnDays)))
+              : 30,
             minStock: hasFiniteNumber(product.minStock) ? Number(product.minStock) : 5,
             unit: product.unit || '件',
             location: product.location || 'A-01',
@@ -707,6 +713,9 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.price === 'number') product.price = Math.max(0, body.price);
       if (typeof body.cost === 'number') product.cost = Math.max(0, body.cost);
       if (hasFiniteNumber(body.minStock)) product.minStock = Math.max(0, Number(body.minStock));
+      if (hasFiniteNumber(body.expiryWarnDays)) {
+        product.expiryWarnDays = Math.max(0, Math.floor(Number(body.expiryWarnDays)));
+      }
       if (typeof body.expiryDate === 'string') product.expiryDate = body.expiryDate.trim();
       if (typeof body.name === 'string' && body.name.trim()) product.name = body.name.trim();
       if (typeof body.category === 'string') product.category = normalizeCategory(body.category);
@@ -769,6 +778,7 @@ const server = http.createServer(async (req, res) => {
         );
         const hasStock = hasFiniteNumber(item.stock);
         const hasMinStock = hasFiniteNumber(item.minStock);
+        const hasExpiryWarnDays = hasFiniteNumber(item.expiryWarnDays);
         if (idx >= 0) {
           const existing = store.products[idx];
           if (!item.updatedAt || !existing.updatedAt || item.updatedAt >= existing.updatedAt) {
@@ -785,6 +795,9 @@ const server = http.createServer(async (req, res) => {
                 cost: hasFiniteNumber(item.cost) ? Number(item.cost) : (Number(existing.cost) || 0),
                 stock: hasStock ? Number(item.stock) : (Number(existing.stock) || 0),
                 expiryDate: item.expiryDate !== undefined ? String(item.expiryDate) : (existing.expiryDate || ''),
+                expiryWarnDays: hasExpiryWarnDays
+                  ? Math.max(0, Math.floor(Number(item.expiryWarnDays)))
+                  : (hasFiniteNumber(existing.expiryWarnDays) ? Math.max(0, Math.floor(Number(existing.expiryWarnDays))) : 30),
                 photoSlots: Array.isArray(item.photoSlots) ? item.photoSlots : (existing.photoSlots || []),
                 photoFullSlots: Array.isArray(item.photoFullSlots) ? item.photoFullSlots : (existing.photoFullSlots || []),
                 photoDescriptorSlots: Array.isArray(item.photoDescriptorSlots)
@@ -820,6 +833,9 @@ const server = http.createServer(async (req, res) => {
                 cost: Number(item.cost) || 0,
                 stock: hasStock ? Number(item.stock) : 10,
                 expiryDate: item.expiryDate ? String(item.expiryDate).trim() : '',
+                expiryWarnDays: hasExpiryWarnDays
+                  ? Math.max(0, Math.floor(Number(item.expiryWarnDays)))
+                  : 30,
                 minStock: hasMinStock ? Number(item.minStock) : 5,
                 unit: item.unit || '件',
                 location: item.location || 'A-01',
@@ -1332,6 +1348,9 @@ const server = http.createServer(async (req, res) => {
             if (item.unit !== undefined) matched.unit = item.unit || '件';
             if (item.location !== undefined) matched.location = item.location;
             if (item.expiryDate !== undefined) matched.expiryDate = item.expiryDate;
+            if (item.expiryWarnDays !== undefined) {
+              matched.expiryWarnDays = Math.max(0, Math.floor(item.expiryWarnDays));
+            }
             if (item.spec !== undefined) matched.spec = item.spec;
             matched.updatedAt = now;
             updated++;
@@ -1349,6 +1368,8 @@ const server = http.createServer(async (req, res) => {
               unit: item.unit || '件',
               location: item.location || 'A-01',
               expiryDate: item.expiryDate || '',
+              expiryWarnDays:
+                item.expiryWarnDays !== undefined ? Math.max(0, Math.floor(item.expiryWarnDays)) : 30,
               spec: item.spec || '',
               description: '',
               thumbnail: '',

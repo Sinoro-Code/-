@@ -599,6 +599,16 @@ input, textarea, [contenteditable="true"] {
   font-variant-numeric: tabular-nums;
 }
 
+.cell-val-warn {
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.cell-val-danger {
+  color: var(--danger);
+  font-weight: 700;
+}
+
 .stock-hint {
   font-size: 11px;
   color: var(--text-muted);
@@ -1334,7 +1344,10 @@ input, textarea, [contenteditable="true"] {
   #drawer-product-form .field-expiry {
     order: 7;
   }
-  #drawer-product-form .field-spec {
+  #drawer-product-form .field-expiry-warn {
     order: 8;
+  }
+  #drawer-product-form .field-spec {
+    order: 9;
   }
 }

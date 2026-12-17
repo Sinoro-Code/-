@@ -359,8 +359,22 @@
     return loadSummaryAndProducts();
   }
 
+  function renderStockCell(item) {
+    var cls = 'cell-val';
+    if (item.stockStatus === 'out' || Number(item.stock) <= 0) {
+      cls = 'cell-val cell-val-danger';
+    } else if (item.stockStatus === 'low') {
+      cls = 'cell-val cell-val-warn';
+    }
+    return '<span class="' + cls + '">' + escapeHtml(String(item.stock)) + '</span>';
+  }
+
   function renderExpiryCell(item) {
     var dateText = item.expiryDate ? escapeHtml(item.expiryDate) : '未設定';
+    var dateCls =
+      item.expiryStatus === 'soon' || item.expiryStatus === 'expired'
+        ? 'cell-val cell-val-warn'
+        : 'cell-val';
     var badge = '';
     if (item.expiryStatus === 'expired') {
       badge = '<span class="badge danger">已過期</span>';
@@ -369,7 +383,9 @@
       badge = '<span class="badge warn">' + escapeHtml(days) + '</span>';
     }
     return (
-      '<span class="cell-val">' +
+      '<span class="' +
+      dateCls +
+      '">' +
       dateText +
       '</span>' +
       (badge ? '<div class="stock-hint">' + badge + '</div>' : '')
@@ -404,7 +420,7 @@
           '<td class="col-product"><span class="prod-name">' + escapeHtml(item.name) + '</span></td>' +
           '<td class="col-num"><span class="cell-val">' + escapeHtml(String(item.price)) + '</span></td>' +
           '<td class="col-num"><span class="cell-val">' + escapeHtml(String(item.cost)) + '</span></td>' +
-          '<td class="col-stock"><span class="cell-val">' + escapeHtml(String(item.stock)) + '</span></td>' +
+          '<td class="col-stock">' + renderStockCell(item) + '</td>' +
           '<td class="col-expiry">' + renderExpiryCell(item) + '</td>' +
         '</tr>'
       );
@@ -520,6 +536,7 @@
       $('edit-price').value = p.price != null ? p.price : 0;
       $('edit-stock').value = p.stock != null ? p.stock : 0;
       $('edit-expiry').value = p.expiryDate || '';
+      $('edit-expiry-warn-days').value = p.expiryWarnDays != null ? p.expiryWarnDays : 30;
       $('edit-cost').value = p.cost != null ? p.cost : 0;
       $('edit-min-stock').value = p.minStock != null ? p.minStock : 5;
       $('edit-category').value = p.category || '';
@@ -700,6 +717,7 @@
       stock: Math.max(0, Math.floor(parseNumericField($('edit-stock').value))),
       minStock: Math.max(0, Math.floor(parseNumericField($('edit-min-stock').value))),
       expiryDate: $('edit-expiry').value.trim(),
+      expiryWarnDays: Math.max(0, Math.floor(parseNumericField($('edit-expiry-warn-days').value))),
       spec: $('edit-spec').value.trim()
     };
 
@@ -1404,8 +1422,8 @@
       downloadFile('/api/orders/export');
     });
     $('btn-download-csv-template').addEventListener('click', function () {
-      var tpl = '\uFEFF商品編號(SKU),條碼,品名,類別,售價,成本,存量,安全庫存,單位,儲位,效期,備註\r\n' +
-                'SKU-0101,4710000000012,範例綠茶,飲品,35,18,24,6,瓶,A-01,2027-06-30,無糖 600ml\r\n';
+      var tpl = '\uFEFF商品編號(SKU),條碼,品名,類別,售價,成本,存量,安全庫存,單位,儲位,效期,到期預警,備註\r\n' +
+                'SKU-0101,4710000000012,範例綠茶,飲品,35,18,24,6,瓶,A-01,2027-06-30,30,無糖 600ml\r\n';
       var blob = new Blob([tpl], { type: 'text/csv;charset=utf-8' });
       var url = URL.createObjectURL(blob);
       downloadFile(url);

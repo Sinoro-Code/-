@@ -139,6 +139,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('id="edit-cost"'));
     assert.ok(html.includes('id="edit-min-stock"'));
     assert.ok(html.includes('id="edit-expiry"'));
+    assert.ok(html.includes('id="edit-expiry-warn-days"'));
     assert.ok(html.includes('id="edit-spec"'));
     assert.ok(html.includes('id="drawer-photo-grid"'));
     assert.ok(html.includes('id="slot-context-menu"'));
@@ -149,6 +150,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('class="form-grid"'));
     assert.ok(html.includes('form-field field-name input-inline-group'));
     assert.ok(html.includes('form-field field-category input-inline-group'));
+    assert.ok(html.includes('form-field field-expiry-warn input-inline-group'));
     assert.ok(html.includes('form-field full field-spec input-inline-group input-inline-textarea'));
     assert.ok(html.includes('input-inline-group'));
     assert.ok(html.includes('form-label-inline'));
@@ -165,6 +167,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('>成本</label>'));
     assert.ok(html.includes('>低庫提醒</label>'));
     assert.ok(html.includes('>效期</label>'));
+    assert.ok(html.includes('>到期預警</label>'));
     assert.ok(html.includes('>備註</label>'));
     assert.ok(html.indexOf('id="drawer-photo-grid"') < html.indexOf('id="drawer-product-form"'));
     assert.ok(html.indexOf('id="edit-name"') < html.indexOf('id="edit-category"'));
@@ -173,7 +176,8 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.indexOf('id="edit-stock"') < html.indexOf('id="edit-cost"'));
     assert.ok(html.indexOf('id="edit-cost"') < html.indexOf('id="edit-min-stock"'));
     assert.ok(html.indexOf('id="edit-min-stock"') < html.indexOf('id="edit-expiry"'));
-    assert.ok(html.indexOf('id="edit-expiry"') < html.indexOf('id="edit-spec"'));
+    assert.ok(html.indexOf('id="edit-expiry"') < html.indexOf('id="edit-expiry-warn-days"'));
+    assert.ok(html.indexOf('id="edit-expiry-warn-days"') < html.indexOf('id="edit-spec"'));
     assert.equal(html.includes('drawer-header'), false);
     assert.equal(html.includes('drawer-title'), false);
     assert.equal(html.includes('drawer-meta-line'), false);
@@ -280,6 +284,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(jsText.includes('btn-drawer-delete'), false);
     assert.ok(jsText.includes("$('edit-min-stock').value"));
     assert.ok(jsText.includes('minStock:'));
+    assert.ok(jsText.includes("$('edit-expiry-warn-days').value"));
+    assert.ok(jsText.includes('expiryWarnDays:'));
+    assert.ok(jsText.includes('function renderStockCell('));
+    assert.ok(jsText.includes('cell-val-warn'));
+    assert.ok(jsText.includes('cell-val-danger'));
     assert.equal(jsText.includes('slot-controls'), false);
     assert.equal(jsText.includes('slot-btn'), false);
     assert.equal(jsText.includes('data-action="detail"'), false);
@@ -309,12 +318,14 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(cssText.includes('#drawer-product-form .field-cost'));
     assert.ok(cssText.includes('#drawer-product-form .field-stock'));
     assert.ok(cssText.includes('#drawer-product-form .field-min-stock'));
+    assert.ok(cssText.includes('#drawer-product-form .field-expiry-warn'));
     const phoneRuleBlock = cssText.slice(cssText.indexOf('@media (max-width: 599px)'));
     assert.ok(phoneRuleBlock.includes('grid-template-columns: 1fr;'));
     assert.ok(phoneRuleBlock.indexOf('.field-cost') < phoneRuleBlock.indexOf('.field-stock'));
     assert.ok(phoneRuleBlock.indexOf('.field-stock') < phoneRuleBlock.indexOf('.field-min-stock'));
     assert.ok(phoneRuleBlock.indexOf('.field-min-stock') < phoneRuleBlock.indexOf('.field-expiry'));
-    assert.ok(phoneRuleBlock.indexOf('.field-expiry') < phoneRuleBlock.indexOf('.field-spec'));
+    assert.ok(phoneRuleBlock.indexOf('.field-expiry') < phoneRuleBlock.indexOf('.field-expiry-warn'));
+    assert.ok(phoneRuleBlock.indexOf('.field-expiry-warn') < phoneRuleBlock.indexOf('.field-spec'));
     assert.ok(cssText.includes('.input-inline-group'));
     assert.ok(cssText.includes('.form-label-inline'));
     assert.ok(cssText.includes('.input-control-inline'));
@@ -327,6 +338,8 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(cssText.includes('.slot-controls'), false);
     assert.equal(cssText.includes('.slot-btn'), false);
     assert.ok(cssText.includes('.cell-val'));
+    assert.ok(cssText.includes('.cell-val-warn'));
+    assert.ok(cssText.includes('.cell-val-danger'));
     assert.equal(cssText.includes('.prod-sub'), false);
     assert.equal(cssText.includes('.inline-val'), false);
     assert.equal(cssText.includes('.inline-editor'), false);
@@ -568,6 +581,125 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(sumZero.lowStockCount, sumBefore.lowStockCount);
 
     const delRes = await fetch(`${baseUrl}/api/products/minstock-p1`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+  });
+
+  it('supports per-product expiryWarnDays and highlights low/zero stock and expiring dates in inventory table', async () => {
+    const dt20 = new Date(Date.now() + 20 * 86400000);
+    const dateIn20Days = `${dt20.getFullYear()}-${String(dt20.getMonth() + 1).padStart(2, '0')}-${String(dt20.getDate()).padStart(2, '0')}`;
+
+    const createRes = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'expwarn-p1',
+        name: '到期預警測試商品',
+        category: '測試類',
+        price: 150,
+        cost: 70,
+        stock: 8,
+        minStock: 5,
+        expiryDate: dateIn20Days
+      })
+    });
+    assert.equal(createRes.status, 201);
+
+    const defDetail = await (await fetch(`${baseUrl}/api/admin/products/expwarn-p1`)).json();
+    assert.equal(defDetail.product.expiryWarnDays, 30);
+    assert.equal(defDetail.product.expiryStatus, 'soon');
+
+    const sumBefore = await (await fetch(`${baseUrl}/api/admin/summary`)).json();
+
+    // Narrow threshold to 10 days -> 20 days away is now 'ok'
+    const patch10Res = await fetch(`${baseUrl}/api/products/expwarn-p1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiryWarnDays: 10 })
+    });
+    assert.equal(patch10Res.status, 200);
+
+    const detail10 = await (await fetch(`${baseUrl}/api/admin/products/expwarn-p1`)).json();
+    assert.equal(detail10.product.expiryWarnDays, 10);
+    assert.equal(detail10.product.expiryStatus, 'ok');
+
+    const sum10 = await (await fetch(`${baseUrl}/api/admin/summary`)).json();
+    assert.equal(sum10.expiringAlertCount, sumBefore.expiringAlertCount - 1);
+
+    const filterExcl = await (
+      await fetch(`${baseUrl}/api/admin/products?filter=expiring&q=${encodeURIComponent('到期預警測試商品')}`)
+    ).json();
+    assert.equal(filterExcl.total, 0);
+
+    // Raise threshold to 25 days -> 20 days away becomes 'soon'
+    const patch25Res = await fetch(`${baseUrl}/api/products/expwarn-p1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiryWarnDays: 25 })
+    });
+    assert.equal(patch25Res.status, 200);
+
+    const detail25 = await (await fetch(`${baseUrl}/api/admin/products/expwarn-p1`)).json();
+    assert.equal(detail25.product.expiryWarnDays, 25);
+    assert.equal(detail25.product.expiryStatus, 'soon');
+
+    const sum25 = await (await fetch(`${baseUrl}/api/admin/summary`)).json();
+    assert.equal(sum25.expiringAlertCount, sumBefore.expiringAlertCount);
+
+    const filterIncl = await (
+      await fetch(`${baseUrl}/api/admin/products?filter=expiring&q=${encodeURIComponent('到期預警測試商品')}`)
+    ).json();
+    assert.equal(filterIncl.total, 1);
+
+    // Setting expiryWarnDays: 0 must persist as 0 (not fallback to 30)
+    const patchZeroRes = await fetch(`${baseUrl}/api/products/expwarn-p1`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiryWarnDays: 0 })
+    });
+    assert.equal(patchZeroRes.status, 200);
+    const detailZero = await (await fetch(`${baseUrl}/api/admin/products/expwarn-p1`)).json();
+    assert.equal(detailZero.product.expiryWarnDays, 0);
+    assert.equal(detailZero.product.expiryStatus, 'ok');
+
+    // Verify table cell warning / danger CSS classes emitted by renderStockCell & renderExpiryCell
+    const jsText = await (await fetch(`${baseUrl}/js/admin.js`)).text();
+    const fnStart = jsText.indexOf('function renderStockCell(');
+    const fnEnd = jsText.indexOf('function renderInventoryTable(');
+    assert.ok(fnStart > 0 && fnEnd > fnStart);
+    const cellBox = {
+      escapeHtml: (s) =>
+        String(s == null ? '' : s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+    };
+    const vm = require('node:vm');
+    vm.createContext(cellBox);
+    vm.runInContext(jsText.slice(fnStart, fnEnd), cellBox, { filename: 'admin-cell-render.js' });
+
+    const okStockHtml = cellBox.renderStockCell({ stock: 10, stockStatus: 'ok' });
+    assert.ok(okStockHtml.includes('class="cell-val"'));
+    assert.equal(okStockHtml.includes('cell-val-warn'), false);
+    assert.equal(okStockHtml.includes('cell-val-danger'), false);
+
+    const lowStockHtml = cellBox.renderStockCell({ stock: 3, stockStatus: 'low' });
+    assert.ok(lowStockHtml.includes('class="cell-val cell-val-warn"'));
+
+    const outStockHtml = cellBox.renderStockCell({ stock: 0, stockStatus: 'out' });
+    assert.ok(outStockHtml.includes('class="cell-val cell-val-danger"'));
+
+    const okExpHtml = cellBox.renderExpiryCell({ expiryDate: dateIn20Days, expiryStatus: 'ok', daysToExpiry: 20 });
+    assert.ok(okExpHtml.includes('class="cell-val"'));
+    assert.equal(okExpHtml.includes('cell-val-warn'), false);
+
+    const soonExpHtml = cellBox.renderExpiryCell({ expiryDate: dateIn20Days, expiryStatus: 'soon', daysToExpiry: 20 });
+    assert.ok(soonExpHtml.includes('class="cell-val cell-val-warn"'));
+
+    const expExpHtml = cellBox.renderExpiryCell({ expiryDate: '2024-01-01', expiryStatus: 'expired', daysToExpiry: -5 });
+    assert.ok(expExpHtml.includes('class="cell-val cell-val-warn"'));
+
+    const delRes = await fetch(`${baseUrl}/api/products/expwarn-p1`, { method: 'DELETE' });
     assert.equal(delRes.status, 200);
   });
 
