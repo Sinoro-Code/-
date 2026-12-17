@@ -130,6 +130,25 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('id="btn-row-ctx-delete"'));
     assert.ok(html.includes('<span>編輯</span>'));
     assert.ok(html.includes('<span>刪除</span>'));
+    assert.ok(html.includes('id="edit-name"'));
+    assert.ok(html.includes('id="edit-category"'));
+    assert.ok(html.includes('id="edit-price"'));
+    assert.ok(html.includes('id="edit-cost"'));
+    assert.ok(html.includes('id="edit-stock"'));
+    assert.ok(html.includes('id="edit-min-stock"'));
+    assert.ok(html.includes('id="edit-expiry"'));
+    assert.ok(html.includes('id="edit-spec"'));
+    assert.ok(html.includes('id="drawer-photo-grid"'));
+    assert.equal(html.includes('edit-sku'), false);
+    assert.equal(html.includes('edit-barcode'), false);
+    assert.equal(html.includes('edit-location'), false);
+    assert.equal(html.includes('edit-unit'), false);
+    assert.equal(html.includes('商品編號 (SKU)'), false);
+    assert.equal(html.includes('國際條碼 / QR'), false);
+    assert.equal(html.includes('儲位 / 貨架'), false);
+    assert.equal(html.includes('十宮格相片原圖管理'), false);
+    assert.equal(html.includes('上傳時自動壓縮產生 128px 縮圖與高解析外置檔'), false);
+    assert.equal(html.includes('drawer-new-photo-note'), false);
 
     const jsRes = await fetch(`${baseUrl}/js/admin.js`);
     assert.equal(jsRes.status, 200);
@@ -200,6 +219,15 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes("tbody.addEventListener('contextmenu'"));
     assert.ok(jsText.includes('openEditDrawer(targetItem.id)'));
     assert.ok(jsText.includes('confirmDeleteProduct(targetItem)'));
+    assert.equal(jsText.includes('data-action="detail"'), false);
+    assert.equal(jsText.includes('edit-sku'), false);
+    assert.equal(jsText.includes('edit-barcode'), false);
+    assert.equal(jsText.includes('edit-location'), false);
+    assert.equal(jsText.includes('edit-unit'), false);
+    assert.equal(jsText.includes('drawer-new-photo-note'), false);
+    assert.equal(jsText.includes('slot-empty-label'), false);
+    assert.equal(jsText.includes('+ 上傳'), false);
+    assert.equal(jsText.includes('點擊上傳第 '), false);
 
     const cssRes = await fetch(`${baseUrl}/css/admin.css`);
     assert.equal(cssRes.status, 200);
@@ -210,6 +238,10 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(cssText.includes('.inline-editor'), false);
     assert.equal(cssText.includes('.stock-control'), false);
     assert.equal(cssText.includes('.btn-step'), false);
+    assert.equal(cssText.includes('.slot-empty-label'), false);
+    assert.equal(cssText.includes('.muted-hint'), false);
+    assert.equal(cssText.includes('.drawer-new-note'), false);
+    assert.equal(cssText.includes('.prod-name:hover'), false);
     assert.ok(cssText.includes('.row-context-menu'));
     assert.ok(cssText.includes('.row-context-item'));
     assert.ok(cssText.includes('.ctx-active'));
@@ -1196,6 +1228,10 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
         this.stopPropagationCalled = true;
       }
     });
+
+    // 0. Left-clicking product name or thumbnail does not open the edit drawer
+    tbody.trigger('click', { target: cellEl });
+    assert.deepEqual(openedDrawerIds, []);
 
     // 1. Right-clicking near bottom-right corner opens menu clamped within viewport and highlights row
     const openEv = makeCtxEvent(cellEl, 390, 290);

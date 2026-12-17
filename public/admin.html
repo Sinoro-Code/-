@@ -413,21 +413,13 @@
               <input type="text" id="edit-name" class="control-input" required />
             </div>
             <div class="field-group">
-              <label class="field-label" for="edit-sku">商品編號 (SKU)</label>
-              <input type="text" id="edit-sku" class="control-input mono" />
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="edit-barcode">國際條碼 / QR</label>
-              <input type="text" id="edit-barcode" class="control-input mono" />
-            </div>
-            <div class="field-group">
               <label class="field-label" for="edit-category">類別</label>
               <input type="text" id="edit-category" class="control-input" list="category-options-list" placeholder="一般商品" />
               <datalist id="category-options-list"></datalist>
             </div>
             <div class="field-group">
-              <label class="field-label" for="edit-location">儲位 / 貨架</label>
-              <input type="text" id="edit-location" class="control-input" placeholder="A-01" />
+              <label class="field-label" for="edit-expiry">效期 (YYYY-MM-DD)</label>
+              <input type="text" id="edit-expiry" class="control-input mono" placeholder="2027-12-31" />
             </div>
             <div class="field-group">
               <label class="field-label" for="edit-price">售價 (NT$)</label>
@@ -445,14 +437,6 @@
               <label class="field-label" for="edit-min-stock">安全庫存預警線</label>
               <input type="number" min="0" step="1" id="edit-min-stock" class="control-input mono" />
             </div>
-            <div class="field-group">
-              <label class="field-label" for="edit-unit">單位</label>
-              <input type="text" id="edit-unit" class="control-input" placeholder="件" />
-            </div>
-            <div class="field-group">
-              <label class="field-label" for="edit-expiry">效期 (YYYY-MM-DD)</label>
-              <input type="text" id="edit-expiry" class="control-input mono" placeholder="2027-12-31" />
-            </div>
             <div class="field-group full">
               <label class="field-label" for="edit-spec">規格 / 備註</label>
               <textarea id="edit-spec" class="control-textarea" rows="2"></textarea>
@@ -461,11 +445,6 @@
         </div>
 
         <div class="drawer-section" id="drawer-photos-section">
-          <div class="section-head">
-            <h3>十宮格相片原圖管理 (1–10 槽位)</h3>
-            <span class="muted-hint">上傳時自動壓縮產生 128px 縮圖與高解析外置檔</span>
-          </div>
-          <p class="drawer-new-note hidden" id="drawer-new-photo-note">請先儲存新增的商品，即可在此上傳與管理最多 10 張實拍原圖。</p>
           <div class="photo-slots-grid" id="drawer-photo-grid"></div>
           <input type="file" id="slot-file-input" accept="image/*" class="hidden" />
         </div>

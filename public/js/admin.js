@@ -393,8 +393,8 @@
       var idEsc = escapeHtml(item.id);
       var thumb = safeImgSrc(item.thumbnail);
       var thumbHtml = thumb
-        ? '<img src="' + escapeHtml(thumb) + '" alt="" class="prod-thumb" data-action="detail" loading="lazy" />'
-        : '<div class="prod-thumb-empty" data-action="detail">無圖</div>';
+        ? '<img src="' + escapeHtml(thumb) + '" alt="" class="prod-thumb" loading="lazy" />'
+        : '<div class="prod-thumb-empty">無圖</div>';
 
       html.push(
         '<tr data-id="' + idEsc + '">' +
@@ -402,7 +402,7 @@
             '<div class="prod-cell">' +
               thumbHtml +
               '<div class="prod-info">' +
-                '<span class="prod-name" data-action="detail">' + escapeHtml(item.name) + '</span>' +
+                '<span class="prod-name">' + escapeHtml(item.name) + '</span>' +
               '</div>' +
             '</div>' +
           '</td>' +
@@ -473,16 +473,6 @@
     var tbody = $('inventory-tbody');
     if (!tbody) return;
 
-    tbody.addEventListener('click', function (e) {
-      var targetEl = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
-      var actEl = targetEl && typeof targetEl.closest === 'function' ? targetEl.closest('[data-action="detail"]') : null;
-      if (!actEl) return;
-      var tr = actEl.closest('tr');
-      if (!tr) return;
-      var id = tr.getAttribute('data-id');
-      if (id) openEditDrawer(id);
-    });
-
     tbody.addEventListener('contextmenu', function (e) {
       var targetEl = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
       var tr = targetEl && typeof targetEl.closest === 'function' ? targetEl.closest('tr[data-id]') : null;
@@ -529,20 +519,15 @@
 
       $('edit-id').value = p.id || '';
       $('edit-name').value = p.name || '';
-      $('edit-sku').value = p.sku || '';
-      $('edit-barcode').value = p.barcode || '';
       $('edit-category').value = p.category || '';
-      $('edit-location').value = p.location || '';
       $('edit-price').value = p.price != null ? p.price : 0;
       $('edit-cost').value = p.cost != null ? p.cost : 0;
       $('edit-stock').value = p.stock != null ? p.stock : 0;
       $('edit-min-stock').value = p.minStock != null ? p.minStock : 5;
-      $('edit-unit').value = p.unit || '件';
       $('edit-expiry').value = p.expiryDate || '';
       $('edit-spec').value = p.spec || '';
 
       $('btn-drawer-delete').classList.remove('hidden');
-      $('drawer-new-photo-note').classList.add('hidden');
       $('drawer-photo-grid').classList.remove('hidden');
       renderDrawerPhotoGrid(p);
 
@@ -587,9 +572,8 @@
         );
       } else {
         html.push(
-          '<div class="photo-slot empty" data-slot-act="upload" data-slot="' + i + '" title="點擊上傳第 ' + (i + 1) + ' 張相片">' +
+          '<div class="photo-slot empty" data-slot-act="upload" data-slot="' + i + '">' +
             '<span class="slot-num">' + (i + 1) + '</span>' +
-            '<span class="slot-empty-label">+ 上傳</span>' +
           '</div>'
         );
       }
@@ -654,15 +638,11 @@
 
     var payload = {
       name: name,
-      sku: $('edit-sku').value.trim(),
-      barcode: $('edit-barcode').value.trim(),
       category: $('edit-category').value.trim() || '一般商品',
-      location: $('edit-location').value.trim() || 'A-01',
       price: Math.max(0, Number($('edit-price').value) || 0),
       cost: Math.max(0, Number($('edit-cost').value) || 0),
       stock: Math.max(0, Math.floor(Number($('edit-stock').value) || 0)),
       minStock: Math.max(0, Math.floor(Number($('edit-min-stock').value) || 0)),
-      unit: $('edit-unit').value.trim() || '件',
       expiryDate: $('edit-expiry').value.trim(),
       spec: $('edit-spec').value.trim()
     };
@@ -677,7 +657,6 @@
           body: JSON.stringify(payload)
         });
       } else {
-        if (!payload.sku) delete payload.sku;
         res = await apiFetch('/api/products', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
