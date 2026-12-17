@@ -536,6 +536,15 @@ input, textarea, [contenteditable="true"] {
   background: var(--accent-soft);
 }
 
+.col-photo {
+  width: 64px;
+  white-space: nowrap;
+}
+
+.col-product {
+  min-width: 180px;
+}
+
 .col-num {
   width: 108px;
   white-space: nowrap;
@@ -552,14 +561,8 @@ input, textarea, [contenteditable="true"] {
 }
 
 /* Product Cell */
-.prod-cell {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 220px;
-}
-
 .prod-thumb {
+  display: block;
   width: 42px;
   height: 42px;
   border-radius: var(--radius-sm);
@@ -580,13 +583,6 @@ input, textarea, [contenteditable="true"] {
   place-items: center;
   font-size: 11px;
   flex-shrink: 0;
-}
-
-.prod-info {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
 .prod-name {

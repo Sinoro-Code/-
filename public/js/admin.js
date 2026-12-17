@@ -400,14 +400,8 @@
 
       html.push(
         '<tr data-id="' + idEsc + '">' +
-          '<td>' +
-            '<div class="prod-cell">' +
-              thumbHtml +
-              '<div class="prod-info">' +
-                '<span class="prod-name">' + escapeHtml(item.name) + '</span>' +
-              '</div>' +
-            '</div>' +
-          '</td>' +
+          '<td class="col-photo">' + thumbHtml + '</td>' +
+          '<td class="col-product"><span class="prod-name">' + escapeHtml(item.name) + '</span></td>' +
           '<td class="col-num"><span class="cell-val">' + escapeHtml(String(item.price)) + '</span></td>' +
           '<td class="col-num"><span class="cell-val">' + escapeHtml(String(item.cost)) + '</span></td>' +
           '<td class="col-stock"><span class="cell-val">' + escapeHtml(String(item.stock)) + '</span></td>' +

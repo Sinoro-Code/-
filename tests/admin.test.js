@@ -106,7 +106,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('效期最近優先'), false);
     assert.equal(html.includes('limit-select'), false);
     assert.equal(html.includes('btn-refresh-list'), false);
+    assert.ok(html.includes('<th class="col-photo" aria-label="商品相片"></th>'));
     assert.ok(html.includes('<th class="col-product">品名</th>'));
+    assert.ok(html.indexOf('<th class="col-photo" aria-label="商品相片"></th>') < html.indexOf('<th class="col-product">品名</th>'));
     assert.ok(html.includes('<th class="col-stock">存量</th>'));
     assert.equal(html.includes('商品資訊'), false);
     assert.equal(html.includes('存量 / 安全線'), false);
@@ -256,6 +258,10 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes("tbody.addEventListener('contextmenu'"));
     assert.ok(jsText.includes('openEditDrawer(targetItem.id)'));
     assert.ok(jsText.includes('confirmDeleteProduct(targetItem)'));
+    assert.ok(jsText.includes("'<td class=\"col-photo\">'"));
+    assert.ok(jsText.includes("'<td class=\"col-product\"><span class=\"prod-name\">'"));
+    assert.equal(jsText.includes('prod-cell'), false);
+    assert.equal(jsText.includes('prod-info'), false);
     assert.ok(jsText.includes('reg-photo-slot'));
     assert.ok(jsText.includes('reg-slot-num'));
     assert.ok(jsText.includes('deletePhotoSlot'));
@@ -283,6 +289,10 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     const cssRes = await fetch(`${baseUrl}/css/admin.css`);
     assert.equal(cssRes.status, 200);
     const cssText = await cssRes.text();
+    assert.ok(cssText.includes('.col-photo'));
+    assert.ok(cssText.includes('.col-product'));
+    assert.equal(cssText.includes('.prod-cell'), false);
+    assert.equal(cssText.includes('.prod-info'), false);
     assert.ok(cssText.includes('.edit-panel'));
     assert.ok(cssText.includes('.reg-capture-bar'));
     assert.ok(cssText.includes('.reg-photo-grid'));
@@ -412,6 +422,69 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(gcData.deletedFiles, 1);
     assert.ok(gcData.freedBytes > 0);
     assert.equal(gcData.remainingFiles, 1);
+  });
+
+  it('resolves admin table row thumbnail from first existing slot photo across upload and delete', async () => {
+    const createRes = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'first-photo-p1',
+        name: '首圖順位測試商品',
+        price: 99,
+        stock: 5,
+        thumbnail: '',
+        photoSlots: [null, null, null],
+        photoFullSlots: [null, null, TINY_PNG_DATA_URI]
+      })
+    });
+    assert.equal(createRes.status, 201);
+
+    const listSlot2Res = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('首圖順位測試商品')}`);
+    assert.equal(listSlot2Res.status, 200);
+    const listSlot2Data = await listSlot2Res.json();
+    assert.equal(listSlot2Data.items.length, 1);
+    const slot2Url = listSlot2Data.items[0].thumbnail;
+    assert.match(slot2Url, /^\/api\/media\/[a-f0-9]{24}\.png$/);
+
+    const uploadSlot0Res = await fetch(`${baseUrl}/api/admin/products/first-photo-p1/photos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slotIndex: 0,
+        fullDataUrl: TINY_WEBP_DATA_URI,
+        thumbDataUrl: TINY_WEBP_DATA_URI
+      })
+    });
+    assert.equal(uploadSlot0Res.status, 200);
+
+    const listSlot0Res = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('首圖順位測試商品')}`);
+    assert.equal(listSlot0Res.status, 200);
+    const listSlot0Data = await listSlot0Res.json();
+    assert.equal(listSlot0Data.items[0].thumbnail, TINY_WEBP_DATA_URI);
+
+    const delSlot0Res = await fetch(`${baseUrl}/api/admin/products/first-photo-p1/photos/0`, {
+      method: 'DELETE'
+    });
+    assert.equal(delSlot0Res.status, 200);
+
+    const listFallbackRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('首圖順位測試商品')}`);
+    assert.equal(listFallbackRes.status, 200);
+    const listFallbackData = await listFallbackRes.json();
+    assert.equal(listFallbackData.items[0].thumbnail, slot2Url);
+
+    const delSlot2Res = await fetch(`${baseUrl}/api/admin/products/first-photo-p1/photos/2`, {
+      method: 'DELETE'
+    });
+    assert.equal(delSlot2Res.status, 200);
+
+    const listEmptyRes = await fetch(`${baseUrl}/api/admin/products?q=${encodeURIComponent('首圖順位測試商品')}`);
+    assert.equal(listEmptyRes.status, 200);
+    const listEmptyData = await listEmptyRes.json();
+    assert.equal(listEmptyData.items[0].thumbnail, '');
+
+    const cleanRes = await fetch(`${baseUrl}/api/products/first-photo-p1`, { method: 'DELETE' });
+    assert.equal(cleanRes.status, 200);
   });
 
   it('provides O(1) indexed search, filtering, sorting, pagination, lean rows, ETag 304, and <50ms at 1000 items', async () => {

@@ -23,6 +23,7 @@ const {
   resolveMediaFile,
   getMediaStats,
   collectOrphanMedia,
+  getFirstProductPhoto,
   CatalogIndex,
   LatencyTracker
 } = require('./lib/storage-engine');
@@ -1469,9 +1470,7 @@ const server = http.createServer(async (req, res) => {
 
           product.photoFullSlots[slot] = storedFull;
           product.photoSlots[slot] = storedThumb;
-          if (slot === 0 || !product.thumbnail || String(product.thumbnail).startsWith('data:image/svg+xml')) {
-            product.thumbnail = storedThumb || storedFull || product.thumbnail;
-          }
+          product.thumbnail = getFirstProductPhoto(product);
           product.isCameraRegistered = true;
           product.updatedAt = Date.now();
 
@@ -1524,23 +1523,8 @@ const server = http.createServer(async (req, res) => {
           product.photoNeuralSlots[slot] = null;
         }
 
-        if (slot === 0) {
-          let promoted = '';
-          const len = Math.max(
-            Array.isArray(product.photoSlots) ? product.photoSlots.length : 0,
-            Array.isArray(product.photoFullSlots) ? product.photoFullSlots.length : 0
-          );
-          for (let i = 0; i < len; i++) {
-            const candidate =
-              (product.photoSlots && product.photoSlots[i]) ||
-              (product.photoFullSlots && product.photoFullSlots[i]);
-            if (candidate) {
-              promoted = candidate;
-              break;
-            }
-          }
-          product.thumbnail = promoted;
-        }
+        product.thumbnail = '';
+        product.thumbnail = getFirstProductPhoto(product);
 
         product.updatedAt = Date.now();
         catalogIndex.onProductUpsert(product, store.products);
