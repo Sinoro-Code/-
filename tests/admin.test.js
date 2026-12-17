@@ -289,6 +289,8 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('function renderStockCell('));
     assert.ok(jsText.includes('cell-val-warn'));
     assert.ok(jsText.includes('cell-val-danger'));
+    assert.equal(jsText.includes('天到期'), false);
+    assert.equal(jsText.includes('今日到期'), false);
     assert.equal(jsText.includes('slot-controls'), false);
     assert.equal(jsText.includes('slot-btn'), false);
     assert.equal(jsText.includes('data-action="detail"'), false);
@@ -695,9 +697,19 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
 
     const soonExpHtml = cellBox.renderExpiryCell({ expiryDate: dateIn20Days, expiryStatus: 'soon', daysToExpiry: 20 });
     assert.ok(soonExpHtml.includes('class="cell-val cell-val-warn"'));
+    assert.equal(soonExpHtml.includes('天到期'), false);
+    assert.equal(soonExpHtml.includes('今日到期'), false);
+    assert.equal(soonExpHtml.includes('badge warn'), false);
+    assert.equal(soonExpHtml.includes('stock-hint'), false);
+
+    const todayExpHtml = cellBox.renderExpiryCell({ expiryDate: dateIn20Days, expiryStatus: 'soon', daysToExpiry: 0 });
+    assert.ok(todayExpHtml.includes('class="cell-val cell-val-warn"'));
+    assert.equal(todayExpHtml.includes('今日到期'), false);
+    assert.equal(todayExpHtml.includes('stock-hint'), false);
 
     const expExpHtml = cellBox.renderExpiryCell({ expiryDate: '2024-01-01', expiryStatus: 'expired', daysToExpiry: -5 });
     assert.ok(expExpHtml.includes('class="cell-val cell-val-warn"'));
+    assert.ok(expExpHtml.includes('已過期'));
 
     const delRes = await fetch(`${baseUrl}/api/products/expwarn-p1`, { method: 'DELETE' });
     assert.equal(delRes.status, 200);

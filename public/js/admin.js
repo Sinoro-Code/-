@@ -375,13 +375,7 @@
       item.expiryStatus === 'soon' || item.expiryStatus === 'expired'
         ? 'cell-val cell-val-warn'
         : 'cell-val';
-    var badge = '';
-    if (item.expiryStatus === 'expired') {
-      badge = '<span class="badge danger">已過期</span>';
-    } else if (item.expiryStatus === 'soon') {
-      var days = item.daysToExpiry === 0 ? '今日到期' : item.daysToExpiry + ' 天到期';
-      badge = '<span class="badge warn">' + escapeHtml(days) + '</span>';
-    }
+    var badge = item.expiryStatus === 'expired' ? '<span class="badge danger">已過期</span>' : '';
     return (
       '<span class="' +
       dateCls +
