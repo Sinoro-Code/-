@@ -1134,9 +1134,6 @@
       var card = e.target.closest('.kpi-card');
       if (!card) return;
       var targetFilter = card.getAttribute('data-filter') || 'all';
-      if (state.filter === targetFilter && card.id !== 'kpi-card-all' && card.id !== 'kpi-card-cost' && card.id !== 'kpi-card-value') {
-        targetFilter = 'all';
-      }
       state.filter = targetFilter;
       state.page = 1;
       $('filter-status').value = targetFilter;

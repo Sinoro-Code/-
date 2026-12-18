@@ -283,6 +283,8 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(jsText.includes('stock-dec'), false);
     const applySearchBlock = jsText.slice(jsText.indexOf('function applySearchQueryNow('), jsText.indexOf('searchInputEl.addEventListener('));
     assert.ok(applySearchBlock.includes('refreshInventoryNow()'));
+    const kpiClickBlock = jsText.slice(jsText.indexOf("$('kpi-strip').addEventListener('click'"), jsText.indexOf('// Search & Filters'));
+    assert.equal(kpiClickBlock.includes("targetFilter = 'all'"), false);
     const catChangeBlock = jsText.slice(jsText.indexOf("$('filter-category').addEventListener('change'"), jsText.indexOf("$('filter-status').addEventListener('change'"));
     assert.ok(catChangeBlock.includes('refreshInventoryNow()'));
     const statusChangeBlock = jsText.slice(jsText.indexOf("$('filter-status').addEventListener('change'"), jsText.indexOf("$('sort-select').addEventListener('change'"));
@@ -1772,5 +1774,129 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(rowMenu.classList.contains('hidden'), false);
     tbody.trigger('contextmenu', makeCtxEvent({ closest: () => null }, 10, 10));
     assert.equal(rowMenu.classList.contains('hidden'), true);
+  });
+
+  it('keeps the selected KPI status card active on repeated clicks without reverting to all', async () => {
+    const vm = require('node:vm');
+    const jsRes = await fetch(`${baseUrl}/js/admin.js`);
+    assert.equal(jsRes.status, 200);
+    const jsText = await jsRes.text();
+
+    const syncStart = jsText.indexOf('function syncKpiActiveCards()');
+    const syncEnd = jsText.indexOf('async function loadProducts()');
+    const clickStart = jsText.indexOf("$('kpi-strip').addEventListener('click'");
+    const clickEnd = jsText.indexOf('// Search & Filters');
+    assert.ok(syncStart > 0 && syncEnd > syncStart);
+    assert.ok(clickStart > 0 && clickEnd > clickStart);
+
+    const makeCard = (id, filterVal, initialActive = false) => {
+      const classes = new Set(initialActive ? ['kpi-card', 'active'] : ['kpi-card']);
+      return {
+        id,
+        classList: {
+          toggle(cls, force) {
+            if (force) classes.add(cls);
+            else classes.delete(cls);
+            return classes.has(cls);
+          },
+          contains: (cls) => classes.has(cls)
+        },
+        getAttribute(k) {
+          return k === 'data-filter' ? filterVal : null;
+        }
+      };
+    };
+
+    const cardAll = makeCard('kpi-card-all', 'all', true);
+    const cardCost = makeCard('kpi-card-cost', 'all');
+    const cardValue = makeCard('kpi-card-value', 'all');
+    const cardLow = makeCard('kpi-card-low', 'low_stock');
+    const cardOut = makeCard('kpi-card-out', 'out_of_stock');
+    const cardExpiry = makeCard('kpi-card-expiry', 'expiring');
+    const allCards = [cardAll, cardCost, cardValue, cardLow, cardOut, cardExpiry];
+
+    const kpiStripListeners = [];
+    const kpiStrip = {
+      addEventListener(type, fn) {
+        if (type === 'click') kpiStripListeners.push(fn);
+      }
+    };
+    const filterStatus = { value: 'all' };
+    let refreshCount = 0;
+
+    const elements = new Map([
+      ['kpi-strip', kpiStrip],
+      ['filter-status', filterStatus]
+    ]);
+
+    const sandbox = {
+      state: { filter: 'all', page: 3 },
+      $: (id) => elements.get(id) || null,
+      document: {
+        querySelectorAll(sel) {
+          return sel === '#kpi-strip .kpi-card' ? allCards : [];
+        }
+      },
+      refreshInventoryNow: () => {
+        refreshCount += 1;
+      }
+    };
+
+    const snippet = [
+      jsText.slice(syncStart, syncEnd),
+      jsText.slice(clickStart, clickEnd)
+    ].join('\n');
+
+    vm.createContext(sandbox);
+    vm.runInContext(snippet, sandbox, { filename: 'admin-kpi-click.js' });
+    assert.equal(kpiStripListeners.length, 1);
+
+    const clickCard = (card) => {
+      kpiStripListeners[0]({
+        target: {
+          closest(sel) {
+            return sel === '.kpi-card' ? card : null;
+          }
+        }
+      });
+    };
+
+    // Clicking 低庫預警 3 times always stays on low_stock
+    for (let i = 0; i < 3; i++) {
+      clickCard(cardLow);
+      assert.equal(sandbox.state.filter, 'low_stock');
+      assert.equal(sandbox.state.page, 1);
+      assert.equal(filterStatus.value, 'low_stock');
+      assert.equal(cardLow.classList.contains('active'), true);
+      assert.equal(cardAll.classList.contains('active'), false);
+    }
+
+    // Clicking 無庫預警 3 times always stays on out_of_stock
+    for (let i = 0; i < 3; i++) {
+      clickCard(cardOut);
+      assert.equal(sandbox.state.filter, 'out_of_stock');
+      assert.equal(filterStatus.value, 'out_of_stock');
+      assert.equal(cardOut.classList.contains('active'), true);
+      assert.equal(cardLow.classList.contains('active'), false);
+      assert.equal(cardAll.classList.contains('active'), false);
+    }
+
+    // Clicking 效期預警 3 times always stays on expiring
+    for (let i = 0; i < 3; i++) {
+      clickCard(cardExpiry);
+      assert.equal(sandbox.state.filter, 'expiring');
+      assert.equal(filterStatus.value, 'expiring');
+      assert.equal(cardExpiry.classList.contains('active'), true);
+      assert.equal(cardOut.classList.contains('active'), false);
+      assert.equal(cardAll.classList.contains('active'), false);
+    }
+
+    // Explicitly clicking 庫存商品 returns to all
+    clickCard(cardAll);
+    assert.equal(sandbox.state.filter, 'all');
+    assert.equal(filterStatus.value, 'all');
+    assert.equal(cardAll.classList.contains('active'), true);
+    assert.equal(cardExpiry.classList.contains('active'), false);
+    assert.equal(refreshCount, 10);
   });
 });
