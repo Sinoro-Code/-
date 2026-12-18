@@ -105,7 +105,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('kpi-total-units'), false);
     assert.equal(html.includes('kpi-total-profit'), false);
     assert.equal(html.includes('kpi-expiry-sub'), false);
-    assert.ok(html.includes('placeholder="輸入 品名/價格/成本 搜尋"'));
+    assert.ok(html.includes('placeholder="輸入 品名 / 價格 / 成本 搜尋"'));
     assert.ok(html.includes('id="category-options-list"'));
     assert.ok(html.includes('<option value="low_stock">低庫預警</option>'));
     assert.ok(html.includes('<option value="out_of_stock">無庫預警</option>'));
