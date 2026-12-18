@@ -153,6 +153,10 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('row-check'), false);
     assert.equal(html.includes('batch-bar'), false);
     assert.ok(html.includes('class="pagination-bar hidden" id="pagination-bar"'));
+    assert.ok(html.includes('<p class="empty-title">無符合的商品</p>'));
+    assert.equal(html.includes('目前沒有符合條件的商品資料'), false);
+    assert.equal(html.includes('可於前台建檔同步'), false);
+    assert.equal(html.includes('empty-sub'), false);
     assert.ok(html.indexOf('value="name_asc"') < html.indexOf('value="cost_desc"'));
     assert.ok(html.indexOf('value="cost_desc"') < html.indexOf('value="cost_asc"'));
     assert.ok(html.indexOf('value="cost_asc"') < html.indexOf('value="stock_asc"'));
