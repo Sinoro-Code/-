@@ -1286,6 +1286,58 @@ input, textarea, [contenteditable="true"] {
   resize: none;
 }
 
+.expiry-segmented-input {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: text;
+}
+
+.expiry-seg {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.35;
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  outline: none;
+  text-align: center;
+  min-width: 0;
+}
+
+.expiry-seg::placeholder {
+  color: var(--text-muted);
+  opacity: 0.72;
+}
+
+.expiry-seg-year {
+  width: 4.4ch;
+  flex: 0 0 4.4ch;
+}
+
+.expiry-seg-month,
+.expiry-seg-day {
+  width: 2.5ch;
+  flex: 0 0 2.5ch;
+}
+
+.expiry-sep {
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+  padding: 0 1px;
+}
+
 .edit-modal-actions {
   display: flex;
   justify-content: space-between;

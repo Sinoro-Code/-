@@ -187,6 +187,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('id="edit-stock"'));
     assert.ok(html.includes('id="edit-cost"'));
     assert.ok(html.includes('id="edit-min-stock"'));
+    assert.ok(html.includes('id="edit-expiry-group"'));
+    assert.ok(html.includes('id="edit-expiry-segments"'));
+    assert.ok(html.includes('id="edit-expiry-year"'));
+    assert.ok(html.includes('id="edit-expiry-month"'));
+    assert.ok(html.includes('id="edit-expiry-day"'));
     assert.ok(html.includes('id="edit-expiry"'));
     assert.ok(html.includes('id="edit-expiry-warn-days"'));
     const editFormHtml = html.slice(html.indexOf('id="drawer-product-form"'), html.indexOf('id="btn-drawer-cancel"'));
@@ -194,7 +199,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     for (const numFieldId of ['edit-price', 'edit-stock', 'edit-cost', 'edit-min-stock', 'edit-expiry-warn-days']) {
       assert.ok(editFormHtml.includes(`inputmode="numeric" pattern="[0-9]*" id="${numFieldId}"`), `expected digits-only attrs on ${numFieldId}`);
     }
-    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]{4} / [0-9]{2} / [0-9]{2}" maxlength="14" placeholder="XXXX / XX / XX" id="edit-expiry"'));
+    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="XXXX" id="edit-expiry-year"'));
+    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="edit-expiry-month"'));
+    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="edit-expiry-day"'));
+    assert.equal((editFormHtml.match(/<span class="expiry-sep" aria-hidden="true">\/<\/span>/g) || []).length, 2);
+    assert.ok(editFormHtml.includes('<input type="hidden" id="edit-expiry" value="" />'));
     assert.ok(html.includes('id="edit-spec"'));
     assert.ok(html.includes('id="drawer-photo-grid"'));
     assert.ok(html.includes('id="slot-context-menu"'));
@@ -385,10 +394,17 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('function getDaysInMonth('));
     assert.ok(jsText.includes('function validateExpiryDate('));
     assert.ok(jsText.includes('function isPartialExpiryInvalid('));
+    assert.ok(jsText.includes('function parseExpiryParts('));
+    assert.ok(jsText.includes('function composeExpiryFromParts('));
+    assert.ok(jsText.includes('function setExpiryControlValue('));
 
     const cssRes = await fetch(`${baseUrl}/css/admin.css`);
     assert.equal(cssRes.status, 200);
     const cssText = await cssRes.text();
+    assert.ok(cssText.includes('.expiry-segmented-input'));
+    assert.ok(cssText.includes('.expiry-sep'));
+    const expSepRule = cssText.slice(cssText.indexOf('\n.expiry-sep {'), cssText.indexOf('\n.edit-modal-actions {'));
+    assert.ok(expSepRule.includes('user-select: none;'));
     assert.ok(cssText.includes('.btn-row.between'));
     assert.ok(cssText.includes('.modal-card h2.modal-title-centered'));
     assert.ok(cssText.includes('.modal-title-danger'));
@@ -2246,7 +2262,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(confirmBtn.textContent, '確定');
   });
 
-  it('restricts price/cost/stock/minStock/expiryWarnDays to Arabic digits and enforces XXXX / XX / XX on expiry in admin drawer', async () => {
+  it('restricts price/cost/stock/minStock/expiryWarnDays to Arabic digits and enforces fixed-slash XXXX / XX / XX expiry in admin drawer', async () => {
     const vm = require('node:vm');
     const storageEngine = require('../lib/storage-engine');
     const jsRes = await fetch(`${baseUrl}/js/admin.js`);
@@ -2262,14 +2278,50 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
       return {
         add: (...c) => c.forEach((x) => set.add(x)),
         remove: (...c) => c.forEach((x) => set.delete(x)),
-        contains: (c) => set.has(c)
+        contains: (c) => set.has(c),
+        toggle: (c, force) => {
+          const next = force === undefined ? !set.has(c) : Boolean(force);
+          if (next) set.add(c);
+          else set.delete(c);
+          return next;
+        }
       };
     };
 
-    const makeInput = (initial = '') => {
+    let focusedId = null;
+    const expiryGroupListeners = new Map();
+    const expirySegsListeners = new Map();
+    const expiryGroup = {
+      id: 'edit-expiry-group',
+      classList: makeClassList(),
+      addEventListener(type, fn) {
+        if (!expiryGroupListeners.has(type)) expiryGroupListeners.set(type, []);
+        expiryGroupListeners.get(type).push(fn);
+      },
+      trigger(type, ev = {}) {
+        const eventObj = Object.assign({ type, target: expiryGroup, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, ev);
+        for (const fn of expiryGroupListeners.get(type) || []) fn(eventObj);
+        return eventObj;
+      }
+    };
+    const expirySegments = {
+      id: 'edit-expiry-segments',
+      addEventListener(type, fn) {
+        if (!expirySegsListeners.has(type)) expirySegsListeners.set(type, []);
+        expirySegsListeners.get(type).push(fn);
+      },
+      trigger(type, ev = {}) {
+        const eventObj = Object.assign({ type, target: expirySegments, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, ev);
+        for (const fn of expirySegsListeners.get(type) || []) fn(eventObj);
+        return eventObj;
+      }
+    };
+
+    const makeInput = (id, initial = '', customGroup = null) => {
       const listeners = new Map();
-      const group = { classList: makeClassList() };
-      return {
+      const group = customGroup || { classList: makeClassList() };
+      const inp = {
+        id,
         value: initial,
         group,
         selectionStart: null,
@@ -2283,26 +2335,37 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
           listeners.get(type).push(fn);
         },
         trigger(type, ev = {}) {
-          const eventObj = Object.assign({ type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, ev);
+          const eventObj = Object.assign({ type, target: inp, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, ev);
           for (const fn of listeners.get(type) || []) fn(eventObj);
           return eventObj;
         },
         closest: (sel) => (sel === '.input-inline-group' ? group : null),
-        focus: () => {}
+        focus: () => {
+          focusedId = id;
+        }
       };
+      return inp;
     };
 
-    const editName = makeInput('特選咖啡豆');
-    const editCategory = makeInput('咖啡');
-    const editSpec = makeInput('中深焙');
+    const editName = makeInput('edit-name', '特選咖啡豆');
+    const editCategory = makeInput('edit-category', '咖啡');
+    const editSpec = makeInput('edit-spec', '中深焙');
     const numericIds = ['edit-price', 'edit-cost', 'edit-stock', 'edit-min-stock', 'edit-expiry-warn-days'];
-    const numInputs = Object.fromEntries(numericIds.map((id) => [id, makeInput()]));
-    const expiryInp = makeInput();
+    const numInputs = Object.fromEntries(numericIds.map((id) => [id, makeInput(id)]));
+    const expiryYear = makeInput('edit-expiry-year', '', expiryGroup);
+    const expiryMonth = makeInput('edit-expiry-month', '', expiryGroup);
+    const expiryDay = makeInput('edit-expiry-day', '', expiryGroup);
+    const expiryInp = makeInput('edit-expiry', '', expiryGroup);
 
     const elements = new Map([
       ['edit-name', editName],
       ['edit-category', editCategory],
       ['edit-spec', editSpec],
+      ['edit-expiry-group', expiryGroup],
+      ['edit-expiry-segments', expirySegments],
+      ['edit-expiry-year', expiryYear],
+      ['edit-expiry-month', expiryMonth],
+      ['edit-expiry-day', expiryDay],
       ['edit-expiry', expiryInp],
       ...Object.entries(numInputs)
     ]);
@@ -2328,21 +2391,27 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
       'bindDigitsOnlyInput($("edit-cost"));',
       'bindDigitsOnlyInput($("edit-stock"));',
       'bindDigitsOnlyInput($("edit-min-stock"));',
-      'bindExpiryDateInput($("edit-expiry"));',
+      'bindExpiryDateInput(getEditExpiryControl());',
       'bindDigitsOnlyInput($("edit-expiry-warn-days"));'
     ].join('\n');
 
     vm.createContext(sandbox);
     vm.runInContext(setupSnippet, sandbox, { filename: 'admin-digits-only.js' });
 
-    for (const id of [...numericIds, 'edit-expiry']) {
+    const segmentIds = ['edit-expiry-year', 'edit-expiry-month', 'edit-expiry-day'];
+    for (const id of [...numericIds, ...segmentIds]) {
       const inp = elements.get(id);
       assert.equal(inp.trigger('keydown', { key: 'a' }).defaultPrevented, true, `${id} blocks letters`);
       assert.equal(inp.trigger('keydown', { key: '-' }).defaultPrevented, true, `${id} blocks hyphen`);
       assert.equal(inp.trigger('keydown', { key: '.' }).defaultPrevented, true, `${id} blocks decimal dot`);
       assert.equal(inp.trigger('keydown', { key: '/' }).defaultPrevented, true, `${id} blocks slash`);
       assert.equal(inp.trigger('keydown', { key: '7' }).defaultPrevented, false, `${id} allows ASCII digit`);
-      assert.equal(inp.trigger('keydown', { key: 'Backspace' }).defaultPrevented, false, `${id} allows Backspace`);
+      const expectCrossSlashBackspace = id === 'edit-expiry-month' || id === 'edit-expiry-day';
+      assert.equal(
+        inp.trigger('keydown', { key: 'Backspace' }).defaultPrevented,
+        expectCrossSlashBackspace,
+        `${id} Backspace handling`
+      );
       assert.equal(inp.trigger('keydown', { key: 'v', ctrlKey: true }).defaultPrevented, false, `${id} allows Ctrl+V`);
       assert.equal(inp.trigger('beforeinput', { inputType: 'insertText', data: '．' }).defaultPrevented, true, `${id} blocks non-ASCII insertText`);
       assert.equal(inp.trigger('beforeinput', { inputType: 'insertText', data: '8' }).defaultPrevented, false, `${id} allows ASCII digit insertText`);
@@ -2355,51 +2424,124 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
       assert.equal(inp.value, '345', `${id} strips non-digits and full-width digits on input`);
     }
 
-    // Expiry auto-formats progressively as XXXX / XX / XX, caps at 8 digits, and supports Backspace across " / "
-    expiryInp.value = '2027';
-    expiryInp.trigger('input');
-    assert.equal(expiryInp.value, '2027');
+    // Segmented expiry auto-advances Year -> Month -> Day, syncs hidden value, and caps at 8 digits
+    expiryYear.value = '2027';
+    expiryYear.setSelectionRange(4, 4);
+    expiryYear.trigger('input');
+    assert.equal(focusedId, 'edit-expiry-month');
+    assert.equal(expiryInp.value, '2027 /  / ');
 
-    expiryInp.value = '20271';
-    expiryInp.trigger('input');
-    assert.equal(expiryInp.value, '2027 / 1');
+    // Overflow typing beyond 4 digits in Year spills into Month
+    expiryYear.value = '20270';
+    expiryYear.trigger('input');
+    assert.equal(expiryYear.value, '2027');
+    assert.equal(expiryMonth.value, '0');
+    assert.equal(focusedId, 'edit-expiry-month');
 
-    expiryInp.value = '2027 / 12 / 31';
-    expiryInp.trigger('input');
-    assert.equal(expiryInp.value, '2027 / 12 / 31');
-    assert.equal(expiryInp.trigger('keydown', { key: '9' }).defaultPrevented, true);
+    expiryMonth.value = '06';
+    expiryMonth.setSelectionRange(2, 2);
+    expiryMonth.trigger('input');
+    assert.equal(focusedId, 'edit-expiry-day');
 
-    expiryInp.value = '2027 / 06';
-    expiryInp.selectionStart = 7;
-    expiryInp.selectionEnd = 7;
-    assert.equal(expiryInp.trigger('keydown', { key: 'Backspace' }).defaultPrevented, true);
-    assert.equal(expiryInp.value, '2020 / 6');
+    expiryDay.value = '01';
+    expiryDay.setSelectionRange(2, 2);
+    expiryDay.trigger('input');
+    assert.equal(expiryInp.value, '2027 / 06 / 01');
+    assert.equal(expiryDay.trigger('keydown', { key: '9' }).defaultPrevented, true);
 
-    // IME composition flow cleans up to XXXX / XX / XX on compositionend
-    expiryInp.trigger('compositionstart');
-    expiryInp.value = '2027-06-30日';
-    expiryInp.trigger('input');
-    assert.equal(expiryInp.value, '2027-06-30日');
-    expiryInp.trigger('compositionend');
+    // Non-deletable slash: Backspace in empty Day deletes Month's last digit without deleting '/'
+    expiryDay.value = '';
+    expiryDay.trigger('input');
+    assert.equal(expiryDay.trigger('keydown', { key: 'Backspace' }).defaultPrevented, true);
+    assert.equal(focusedId, 'edit-expiry-month');
+    assert.equal(expiryYear.value, '2027');
+    assert.equal(expiryMonth.value, '0');
+    assert.equal(expiryInp.value, '2027 / 0 / ');
+
+    // Non-deletable slash: Backspace at start of Month deletes Year's last digit without merging Month into Year
+    expiryMonth.value = '06';
+    expiryMonth.selectionStart = 0;
+    expiryMonth.selectionEnd = 0;
+    assert.equal(expiryMonth.trigger('keydown', { key: 'Backspace' }).defaultPrevented, true);
+    assert.equal(focusedId, 'edit-expiry-year');
+    assert.equal(expiryYear.value, '202');
+    assert.equal(expiryMonth.value, '06');
+
+    // Delete at end of Year jumps to Month cleanly without touching digits
+    expiryYear.value = '2027';
+    expiryYear.selectionStart = 4;
+    expiryYear.selectionEnd = 4;
+    assert.equal(expiryYear.trigger('keydown', { key: 'Delete' }).defaultPrevented, true);
+    assert.equal(focusedId, 'edit-expiry-month');
+    assert.equal(expiryYear.value, '2027');
+    assert.equal(expiryMonth.value, '06');
+
+    // Arrow navigation across fixed slashes & clicking container focuses first incomplete segment
+    expiryYear.selectionStart = 4;
+    expiryYear.selectionEnd = 4;
+    assert.equal(expiryYear.trigger('keydown', { key: 'ArrowRight' }).defaultPrevented, true);
+    assert.equal(focusedId, 'edit-expiry-month');
+    expiryMonth.selectionStart = 0;
+    expiryMonth.selectionEnd = 0;
+    assert.equal(expiryMonth.trigger('keydown', { key: 'ArrowLeft' }).defaultPrevented, true);
+    assert.equal(focusedId, 'edit-expiry-year');
+    expirySegments.trigger('click');
+    assert.equal(focusedId, 'edit-expiry-day');
+
+    // Paste full delimited date populates all 3 segments cleanly
+    expiryYear.trigger('paste', { clipboardData: { getData: () => '2027-09-15' } });
+    assert.equal(expiryYear.value, '2027');
+    assert.equal(expiryMonth.value, '09');
+    assert.equal(expiryDay.value, '15');
+    assert.equal(expiryInp.value, '2027 / 09 / 15');
+
+    // IME composition flow cleans up across segments on compositionend
+    sandbox.setExpiryControlValue(sandbox.getEditExpiryControl(), '');
+    expiryYear.trigger('compositionstart');
+    expiryYear.value = '2027-06-30日';
+    expiryYear.trigger('input');
+    assert.equal(expiryYear.value, '2027-06-30日');
+    expiryYear.trigger('compositionend');
+    assert.equal(expiryYear.value, '2027');
+    assert.equal(expiryMonth.value, '06');
+    assert.equal(expiryDay.value, '30');
     assert.equal(expiryInp.value, '2027 / 06 / 30');
 
-    // Incomplete expiry rejects save and marks field-invalid
+    // Focus transfer between segments must NOT mark incomplete date invalid; leaving box does
+    sandbox.setExpiryControlValue(sandbox.getEditExpiryControl(), '');
+    expiryYear.value = '2027';
+    expiryYear.trigger('input');
+    expiryYear.trigger('blur', { relatedTarget: expiryMonth });
+    assert.equal(expiryGroup.classList.contains('field-invalid'), false);
+    expiryMonth.trigger('blur', { relatedTarget: null });
+    assert.equal(expiryGroup.classList.contains('field-invalid'), true);
+
+    // Clearing all segments clears hidden value and invalid state
+    expiryYear.value = '';
+    expiryYear.trigger('input');
+    assert.equal(expiryInp.value, '');
+    expiryYear.trigger('blur', { relatedTarget: null });
+    assert.equal(expiryGroup.classList.contains('field-invalid'), false);
+
+    // Incomplete expiry rejects save, marks field-invalid, and focuses missing Day segment
     numInputs['edit-price'].value = 'NT$ 1,200';
     numInputs['edit-cost'].value = '650元';
     numInputs['edit-stock'].value = '25件';
     numInputs['edit-min-stock'].value = '5個';
     numInputs['edit-expiry-warn-days'].value = '14天';
-    expiryInp.value = '2027 / 06';
+    sandbox.setExpiryControlValue(sandbox.getEditExpiryControl(), '2027 / 06');
+    focusedId = null;
     await sandbox.saveDrawerProduct();
     assert.equal(sentPayloads.length, 0);
-    assert.equal(expiryInp.group.classList.contains('field-invalid'), true);
+    assert.equal(expiryGroup.classList.contains('field-invalid'), true);
     assert.equal(toastMsgs[0].msg, '效期格式須為 XXXX / XX / XX');
+    assert.equal(focusedId, 'edit-expiry-day');
 
     // Completing date saves formatted XXXX / XX / XX payload cleanly
-    expiryInp.value = '2027-12-31';
+    sandbox.setExpiryControlValue(sandbox.getEditExpiryControl(), '2027-12-31');
     await sandbox.saveDrawerProduct();
     assert.equal(sentPayloads.length, 1);
-    assert.equal(expiryInp.group.classList.contains('field-invalid'), false);
+    assert.equal(expiryGroup.classList.contains('field-invalid'), false);
     assert.deepEqual(
       {
         price: sentPayloads[0].price,
@@ -2429,50 +2571,59 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(storageEngine.evaluateExpiry('2026 / 02 / 29', 30, Date.UTC(2026, 1, 15)).status, 'none');
     assert.equal(storageEngine.evaluateExpiry('2026 / 04 / 31', 30, Date.UTC(2026, 3, 20)).status, 'none');
 
-    // isPartialExpiryInvalid flags impossible segments immediately while allowing valid prefixes
+    // isPartialExpiryInvalid flags impossible segments immediately (including standalone month) while allowing valid prefixes
     assert.equal(sandbox.isPartialExpiryInvalid('1999'), true);
     assert.equal(sandbox.isPartialExpiryInvalid('2026 / 2'), true);
-    assert.equal(sandbox.isPartialExpiryInvalid('2026 / 13'), true);
+    assert.equal(sandbox.isPartialExpiryInvalid(' / 13 / '), true);
+    assert.equal(sandbox.isPartialExpiryInvalid(' / 04 / 31'), true);
     assert.equal(sandbox.isPartialExpiryInvalid('2026 / 02 / 3'), true);
     assert.equal(sandbox.isPartialExpiryInvalid('2028 / 02 / 29'), false);
     assert.equal(sandbox.isPartialExpiryInvalid('2027 / 06'), false);
     assert.equal(sandbox.isPartialExpiryInvalid(''), false);
 
-    // Admin saveDrawerProduct blocks invalid Gregorian calendar dates (years, months, days, non-leap Feb 29, 2100 century)
+    // Admin saveDrawerProduct blocks invalid Gregorian calendar dates and focuses offending segment
     const payloadsBefore = sentPayloads.length;
-    const badCalendarDates = [
-      '1999 / 05 / 01',
-      '2101 / 01 / 01',
-      '2026 / 13 / 10',
-      '2026 / 04 / 31',
-      '2026 / 02 / 29',
-      '2100 / 02 / 29',
-      '2028 / 02 / 30'
+    const badCalendarCases = [
+      { date: '1999 / 05 / 01', focus: 'edit-expiry-year' },
+      { date: '2101 / 01 / 01', focus: 'edit-expiry-year' },
+      { date: '2026 / 13 / 10', focus: 'edit-expiry-month' },
+      { date: '2026 / 04 / 31', focus: 'edit-expiry-day' },
+      { date: '2026 / 02 / 29', focus: 'edit-expiry-day' },
+      { date: '2100 / 02 / 29', focus: 'edit-expiry-day' },
+      { date: '2028 / 02 / 30', focus: 'edit-expiry-day' }
     ];
-    for (const badDate of badCalendarDates) {
-      expiryInp.group.classList.remove('field-invalid');
-      expiryInp.value = badDate;
+    for (const tc of badCalendarCases) {
+      expiryGroup.classList.remove('field-invalid');
+      sandbox.setExpiryControlValue(sandbox.getEditExpiryControl(), tc.date);
+      focusedId = null;
       await sandbox.saveDrawerProduct();
-      assert.equal(sentPayloads.length, payloadsBefore, `saveDrawerProduct must reject ${badDate}`);
-      assert.equal(expiryInp.group.classList.contains('field-invalid'), true, `expected field-invalid for ${badDate}`);
+      assert.equal(sentPayloads.length, payloadsBefore, `saveDrawerProduct must reject ${tc.date}`);
+      assert.equal(expiryGroup.classList.contains('field-invalid'), true, `expected field-invalid for ${tc.date}`);
+      assert.equal(focusedId, tc.focus, `expected focus on ${tc.focus} for ${tc.date}`);
       const lastToast = toastMsgs[toastMsgs.length - 1];
-      assert.ok(lastToast && lastToast.isErr && lastToast.msg, `expected error toast for ${badDate}`);
+      assert.ok(lastToast && lastToast.isErr && lastToast.msg, `expected error toast for ${tc.date}`);
     }
 
-    // Valid leap-year date saves cleanly and clears field-invalid
-    expiryInp.value = '2028 / 02 / 29';
+    // Valid leap-year date and empty optional date save cleanly and clear field-invalid
+    sandbox.setExpiryControlValue(sandbox.getEditExpiryControl(), '2028 / 02 / 29');
     await sandbox.saveDrawerProduct();
     assert.equal(sentPayloads.length, payloadsBefore + 1);
     assert.equal(sentPayloads[sentPayloads.length - 1].expiryDate, '2028 / 02 / 29');
-    assert.equal(expiryInp.group.classList.contains('field-invalid'), false);
+    assert.equal(expiryGroup.classList.contains('field-invalid'), false);
+
+    sandbox.setExpiryControlValue(sandbox.getEditExpiryControl(), '');
+    await sandbox.saveDrawerProduct();
+    assert.equal(sentPayloads.length, payloadsBefore + 2);
+    assert.equal(sentPayloads[sentPayloads.length - 1].expiryDate, '');
+    assert.equal(expiryGroup.classList.contains('field-invalid'), false);
 
     // Backend validateExpiryDate enforces 2000-2100, months 01-12, and actual month lengths + leap years
     assert.equal(storageEngine.validateExpiryDate('').ok, true);
     assert.equal(storageEngine.validateExpiryDate('2028 / 02 / 29').ok, true);
     assert.equal(storageEngine.validateExpiryDate('2026 / 07 / 31').ok, true);
-    for (const badDate of badCalendarDates) {
-      const check = storageEngine.validateExpiryDate(badDate);
-      assert.equal(check.ok, false, `validateExpiryDate should reject ${badDate}`);
+    for (const tc of badCalendarCases) {
+      const check = storageEngine.validateExpiryDate(tc.date);
+      assert.equal(check.ok, false, `validateExpiryDate should reject ${tc.date}`);
       assert.ok(check.error);
     }
 

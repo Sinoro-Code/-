@@ -457,9 +457,16 @@
               <input type="text" inputmode="numeric" pattern="[0-9]*" id="edit-min-stock" class="input-control-inline" value="" />
             </div>
 
-            <div class="form-field field-expiry input-inline-group">
-              <label class="form-label-inline" for="edit-expiry">效期</label>
-              <input type="text" inputmode="numeric" pattern="[0-9]{4} / [0-9]{2} / [0-9]{2}" maxlength="14" placeholder="XXXX / XX / XX" id="edit-expiry" class="input-control-inline" value="" />
+            <div class="form-field field-expiry input-inline-group" id="edit-expiry-group">
+              <label class="form-label-inline" for="edit-expiry-year">效期</label>
+              <div class="expiry-segmented-input" id="edit-expiry-segments">
+                <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="XXXX" id="edit-expiry-year" class="expiry-seg expiry-seg-year" aria-label="效期年份" autocomplete="off" />
+                <span class="expiry-sep" aria-hidden="true">/</span>
+                <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="edit-expiry-month" class="expiry-seg expiry-seg-month" aria-label="效期月份" autocomplete="off" />
+                <span class="expiry-sep" aria-hidden="true">/</span>
+                <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="edit-expiry-day" class="expiry-seg expiry-seg-day" aria-label="效期日期" autocomplete="off" />
+              </div>
+              <input type="hidden" id="edit-expiry" value="" />
             </div>
 
             <div class="form-field field-expiry-warn input-inline-group">

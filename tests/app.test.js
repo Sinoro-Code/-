@@ -159,7 +159,7 @@ function createCanvasCtx(canvas) {
   };
 }
 
-function createMockElement(id, tagName = 'DIV') {
+function createMockElement(id, tagName = 'DIV', onFocus = null) {
   const listeners = new Map();
   const attrs = new Map();
   const styleProps = new Map();
@@ -170,6 +170,8 @@ function createMockElement(id, tagName = 'DIV') {
     tagName,
     value: '',
     textContent: '',
+    selectionStart: null,
+    selectionEnd: null,
     width: id === 'stage-canvas' ? 640 : 128,
     height: id === 'stage-canvas' ? 480 : 128,
     videoWidth: 640,
@@ -195,6 +197,11 @@ function createMockElement(id, tagName = 'DIV') {
     parentNode: {
       classList: makeClassList()
     },
+    closest: (sel) => (sel === '.input-inline-group' ? elem.parentNode : null),
+    setSelectionRange: (s, e) => {
+      elem.selectionStart = s;
+      elem.selectionEnd = e;
+    },
     addEventListener: (type, fn) => {
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
@@ -211,7 +218,9 @@ function createMockElement(id, tagName = 'DIV') {
     setAttribute: (k, v) => attrs.set(k, String(v)),
     getAttribute: (k) => (k === 'src' ? elem._src || '' : attrs.get(k) || null),
     removeAttribute: (k) => attrs.delete(k),
-    focus: () => {},
+    focus: () => {
+      if (typeof onFocus === 'function') onFocus(elem);
+    },
     blur: () => {},
     reset: () => {},
     play: () => Promise.resolve(),
@@ -307,6 +316,7 @@ function createHarness(options = {}) {
   MockDate.parse = Date.parse;
   MockDate.UTC = Date.UTC;
 
+  let focusedId = null;
   const knownIds = [
     'merchant-workspace', 'viewport-section', 'viewport-container', 'camera-video', 'stage-canvas',
     'hud-overlay', 'hud-scan-dot', 'hud-live-label', 'hud-live-badge', 'roi-reticle',
@@ -321,16 +331,29 @@ function createHarness(options = {}) {
     'reg-slot-0', 'reg-slot-1', 'reg-slot-2', 'reg-slot-3', 'reg-slot-4',
     'reg-slot-5', 'reg-slot-6', 'reg-slot-7', 'reg-slot-8', 'reg-slot-9',
     'btn-capture-frame', 'register-product-form', 'reg-id', 'reg-name', 'reg-price', 'reg-stock',
+    'reg-expiry-group', 'reg-expiry-segments', 'reg-expiry-year', 'reg-expiry-month', 'reg-expiry-day',
     'reg-expiry', 'reg-cost', 'reg-sku', 'reg-barcode', 'reg-category', 'reg-unit', 'reg-location',
     'reg-spec', 'btn-submit-reg', 'btn-reset-reg-form', 'btn-modal-delete',
     'photo-preview-backdrop', 'btn-close-photo-preview', 'photo-preview-img', 'toast-stack'
   ];
 
   for (const id of knownIds) {
-    const tag = id.startsWith('reg-') && !id.startsWith('reg-slot') && !id.includes('video') && !id.includes('bar') && !id.includes('grid')
-      ? 'INPUT'
-      : 'DIV';
-    elements.set(id, createMockElement(id, tag));
+    const tag =
+      id.startsWith('reg-') &&
+      !id.startsWith('reg-slot') &&
+      !id.includes('video') &&
+      !id.includes('bar') &&
+      !id.includes('grid') &&
+      !id.includes('group') &&
+      !id.includes('segments')
+        ? 'INPUT'
+        : 'DIV';
+    elements.set(id, createMockElement(id, tag, (focusedEl) => { focusedId = focusedEl.id; }));
+  }
+
+  const expiryGroupEl = elements.get('reg-expiry-group');
+  for (const expChildId of ['reg-expiry', 'reg-expiry-year', 'reg-expiry-month', 'reg-expiry-day', 'reg-expiry-segments']) {
+    elements.get(expChildId).parentNode = expiryGroupEl;
   }
 
   paintScenePattern(elements.get('camera-video')._pixels, 640, 480, options.initialPattern || 'coffee');
@@ -834,6 +857,10 @@ function createHarness(options = {}) {
     },
     setCameraPattern: (patternId) => {
       paintScenePattern(elements.get('camera-video')._pixels, 640, 480, patternId);
+    },
+    getFocusedId: () => focusedId,
+    clearFocusedId: () => {
+      focusedId = null;
     }
   };
 }
@@ -1741,19 +1768,35 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     assert.equal(previewBackdrop.classList.contains('hidden'), true);
   });
 
-  it('16. Frontend edit/register numeric fields enforce Arabic digits only and expiry formats strictly as XXXX / XX / XX', async () => {
+  it('16. Frontend edit/register numeric fields enforce Arabic digits only and fixed-slash expiry formats strictly as XXXX / XX / XX', async () => {
     const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const stylesCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'styles.css'), 'utf8');
     for (const id of ['reg-price', 'reg-stock', 'reg-cost']) {
       assert.ok(indexHtml.includes(`inputmode="numeric" pattern="[0-9]*" id="${id}"`), `expected numeric attrs on ${id}`);
     }
-    assert.ok(
-      indexHtml.includes('inputmode="numeric" pattern="[0-9]{4} / [0-9]{2} / [0-9]{2}" maxlength="14" placeholder="XXXX / XX / XX" id="reg-expiry"')
-    );
+    assert.ok(indexHtml.includes('id="reg-expiry-group"'));
+    assert.ok(indexHtml.includes('id="reg-expiry-segments"'));
+    assert.ok(indexHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="XXXX" id="reg-expiry-year"'));
+    assert.ok(indexHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="reg-expiry-month"'));
+    assert.ok(indexHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="reg-expiry-day"'));
+    const expiryBlockHtml = indexHtml.slice(indexHtml.indexOf('id="reg-expiry-group"'), indexHtml.indexOf('for="reg-cost"'));
+    assert.equal((expiryBlockHtml.match(/<span class="expiry-sep" aria-hidden="true">\/<\/span>/g) || []).length, 2);
+    assert.ok(expiryBlockHtml.includes('<input type="hidden" id="reg-expiry" value="" />'));
+    assert.ok(stylesCss.includes('.expiry-segmented-input'));
+    const sepCss = stylesCss.slice(stylesCss.indexOf('.expiry-sep {'), stylesCss.indexOf('@media (max-width: 480px)'));
+    assert.ok(sepCss.includes('user-select: none;') && sepCss.includes('pointer-events: none;'));
 
     const h = createHarness({ withNeuralModel: true, initialPattern: 'coffee' });
     await h.boot();
 
-    for (const id of ['reg-price', 'reg-cost', 'reg-stock', 'reg-expiry']) {
+    const yearEl = h.elements.get('reg-expiry-year');
+    const monthEl = h.elements.get('reg-expiry-month');
+    const dayEl = h.elements.get('reg-expiry-day');
+    const expEl = h.elements.get('reg-expiry');
+    const expGroupEl = h.elements.get('reg-expiry-group');
+    const expSegmentsEl = h.elements.get('reg-expiry-segments');
+
+    for (const id of ['reg-price', 'reg-cost', 'reg-stock', 'reg-expiry-year', 'reg-expiry-month', 'reg-expiry-day']) {
       const inp = h.elements.get(id);
       const letterEv = { type: 'keydown', key: 'a', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
       inp.dispatchEvent(letterEv);
@@ -1783,43 +1826,120 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
       assert.equal(inp.value, '270601', `${id} strips non-ASCII and punctuation on input`);
     }
 
-    // Verify reg-expiry progressively enforces XXXX / XX / XX, caps at 8 digits, and supports Backspace across " / "
-    const expEl = h.elements.get('reg-expiry');
-    expEl.value = '2027';
-    expEl.dispatchEvent({ type: 'input' });
-    assert.equal(expEl.value, '2027');
+    // Segmented expiry auto-advances Year -> Month -> Day, syncs #reg-expiry, and caps at 8 digits
+    yearEl.value = '2027';
+    yearEl.dispatchEvent({ type: 'input' });
+    assert.equal(h.getFocusedId(), 'reg-expiry-month');
+    assert.equal(expEl.value, '2027 /  / ');
 
-    expEl.value = '20270';
-    expEl.dispatchEvent({ type: 'input' });
-    assert.equal(expEl.value, '2027 / 0');
+    yearEl.value = '20270';
+    yearEl.dispatchEvent({ type: 'input' });
+    assert.equal(yearEl.value, '2027');
+    assert.equal(monthEl.value, '0');
+    assert.equal(h.getFocusedId(), 'reg-expiry-month');
 
-    expEl.value = '2027 / 0601';
-    expEl.dispatchEvent({ type: 'input' });
+    monthEl.value = '06';
+    monthEl.setSelectionRange(2, 2);
+    monthEl.dispatchEvent({ type: 'input' });
+    assert.equal(h.getFocusedId(), 'reg-expiry-day');
+
+    dayEl.value = '01';
+    dayEl.dispatchEvent({ type: 'input' });
     assert.equal(expEl.value, '2027 / 06 / 01');
 
     // Blocks typing 9th digit when 8 digits are already filled
     const ninthDigitEv = { type: 'keydown', key: '5', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-    expEl.dispatchEvent(ninthDigitEv);
+    dayEl.dispatchEvent(ninthDigitEv);
     assert.equal(ninthDigitEv.defaultPrevented, true);
 
-    // Backspace immediately after "2027 / " deletes '7' and removes separator cleanly
-    expEl.value = '2027 / 06';
-    expEl.selectionStart = 7;
-    expEl.selectionEnd = 7;
-    const bsEv = { type: 'keydown', key: 'Backspace', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-    expEl.dispatchEvent(bsEv);
-    assert.equal(bsEv.defaultPrevented, true);
-    assert.equal(expEl.value, '2020 / 6');
+    // Non-deletable slash: Backspace in empty Day deletes last digit of Month without removing '/'
+    dayEl.value = '';
+    dayEl.dispatchEvent({ type: 'input' });
+    const bsDayEv = { type: 'keydown', key: 'Backspace', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    dayEl.dispatchEvent(bsDayEv);
+    assert.equal(bsDayEv.defaultPrevented, true);
+    assert.equal(h.getFocusedId(), 'reg-expiry-month');
+    assert.equal(monthEl.value, '0');
+    assert.equal(expEl.value, '2027 / 0 / ');
 
-    // IME composition cleans up to XXXX / XX / XX on compositionend
-    expEl.dispatchEvent({ type: 'compositionstart' });
-    expEl.value = '2027-09-15';
-    expEl.dispatchEvent({ type: 'input' });
-    assert.equal(expEl.value, '2027-09-15');
-    expEl.dispatchEvent({ type: 'compositionend' });
+    // Non-deletable slash: Backspace at start of Month deletes last digit of Year while keeping Month intact
+    monthEl.value = '06';
+    monthEl.selectionStart = 0;
+    monthEl.selectionEnd = 0;
+    const bsMonthEv = { type: 'keydown', key: 'Backspace', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    monthEl.dispatchEvent(bsMonthEv);
+    assert.equal(bsMonthEv.defaultPrevented, true);
+    assert.equal(h.getFocusedId(), 'reg-expiry-year');
+    assert.equal(yearEl.value, '202');
+    assert.equal(monthEl.value, '06');
+
+    // Delete at end of Year jumps to Month without removing '/'
+    yearEl.value = '2027';
+    yearEl.selectionStart = 4;
+    yearEl.selectionEnd = 4;
+    const delYearEv = { type: 'keydown', key: 'Delete', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    yearEl.dispatchEvent(delYearEv);
+    assert.equal(delYearEv.defaultPrevented, true);
+    assert.equal(h.getFocusedId(), 'reg-expiry-month');
+    assert.equal(yearEl.value, '2027');
+    assert.equal(monthEl.value, '06');
+
+    // ArrowLeft / ArrowRight cross fixed slashes and click on container focuses first incomplete segment
+    yearEl.selectionStart = 4;
+    yearEl.selectionEnd = 4;
+    const arRightEv = { type: 'keydown', key: 'ArrowRight', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    yearEl.dispatchEvent(arRightEv);
+    assert.equal(arRightEv.defaultPrevented, true);
+    assert.equal(h.getFocusedId(), 'reg-expiry-month');
+
+    monthEl.selectionStart = 0;
+    monthEl.selectionEnd = 0;
+    const arLeftEv = { type: 'keydown', key: 'ArrowLeft', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    monthEl.dispatchEvent(arLeftEv);
+    assert.equal(arLeftEv.defaultPrevented, true);
+    assert.equal(h.getFocusedId(), 'reg-expiry-year');
+
+    expSegmentsEl.dispatchEvent({ type: 'click', target: expSegmentsEl });
+    assert.equal(h.getFocusedId(), 'reg-expiry-day');
+
+    // Paste delimited date populates all 3 segments cleanly
+    yearEl.dispatchEvent({
+      type: 'paste',
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      clipboardData: { getData: () => '2027-09-15' }
+    });
+    assert.equal(yearEl.value, '2027');
+    assert.equal(monthEl.value, '09');
+    assert.equal(dayEl.value, '15');
     assert.equal(expEl.value, '2027 / 09 / 15');
 
-    // Incomplete expiry marks parentNode as field-invalid on submit
+    // IME composition cleans up across segments on compositionend
+    yearEl.value = '';
+    monthEl.value = '';
+    dayEl.value = '';
+    yearEl.dispatchEvent({ type: 'input' });
+    yearEl.dispatchEvent({ type: 'compositionstart' });
+    yearEl.value = '2027-09-15';
+    yearEl.dispatchEvent({ type: 'input' });
+    assert.equal(yearEl.value, '2027-09-15');
+    yearEl.dispatchEvent({ type: 'compositionend' });
+    assert.equal(yearEl.value, '2027');
+    assert.equal(monthEl.value, '09');
+    assert.equal(dayEl.value, '15');
+    assert.equal(expEl.value, '2027 / 09 / 15');
+
+    // Focus transfer between segments must NOT mark incomplete date invalid; leaving box marks invalid
+    yearEl.value = '2027';
+    monthEl.value = '';
+    dayEl.value = '';
+    yearEl.dispatchEvent({ type: 'input' });
+    yearEl.dispatchEvent({ type: 'blur', relatedTarget: monthEl });
+    assert.equal(expGroupEl.classList.contains('field-invalid'), false);
+    monthEl.dispatchEvent({ type: 'blur', relatedTarget: null });
+    assert.equal(expGroupEl.classList.contains('field-invalid'), true);
+
+    // Incomplete expiry marks reg-expiry-group as field-invalid and focuses Day segment on submit
     h.elements.get('btn-jump-register').dispatchEvent({ type: 'click' });
     await h.flushMicrotasks();
     h.elements.get('reg-name').value = '測試商品';
@@ -1827,38 +1947,58 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     h.elements.get('reg-stock').value = '5';
     h.elements.get('reg-cost').value = '50';
     h.elements.get('reg-category').value = '飲品';
-    expEl.value = '2027 / 09';
+    yearEl.value = '2027';
+    monthEl.value = '09';
+    dayEl.value = '';
+    h.clearFocusedId();
     h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
     await h.flushMicrotasks(8);
-    assert.equal(expEl.parentNode.classList.contains('field-invalid'), true);
+    assert.equal(expGroupEl.classList.contains('field-invalid'), true);
+    assert.equal(h.getFocusedId(), 'reg-expiry-day');
     assert.equal(h.idbStores.products.size, 0);
 
-    // Real-time input marks impossible partial or full calendar dates invalid and clears on valid leap-year date
-    const badInputs = [
-      '1999',
-      '2026 / 2',
-      '2026 / 13',
-      '2026 / 02 / 3',
-      '2026 / 02 / 29',
-      '2026 / 04 / 31'
+    // Real-time input marks impossible partial or full calendar segments invalid and clears on valid leap-year date
+    const badSegmentCases = [
+      { y: '1999', m: '', d: '', trigger: 'year' },
+      { y: '2026', m: '2', d: '', trigger: 'month' },
+      { y: '', m: '13', d: '', trigger: 'month' },
+      { y: '', m: '04', d: '31', trigger: 'day' },
+      { y: '2026', m: '02', d: '3', trigger: 'day' },
+      { y: '2026', m: '02', d: '29', trigger: 'day' },
+      { y: '2026', m: '04', d: '31', trigger: 'day' }
     ];
-    for (const sample of badInputs) {
-      expEl.value = sample;
-      expEl.dispatchEvent({ type: 'input' });
-      assert.equal(expEl.parentNode.classList.contains('field-invalid'), true, `expected invalid for ${sample}`);
+    for (const sample of badSegmentCases) {
+      yearEl.value = sample.y;
+      monthEl.value = sample.m;
+      dayEl.value = sample.d;
+      const targetEl = sample.trigger === 'year' ? yearEl : (sample.trigger === 'month' ? monthEl : dayEl);
+      targetEl.dispatchEvent({ type: 'input' });
+      assert.equal(expGroupEl.classList.contains('field-invalid'), true, `expected invalid for ${JSON.stringify(sample)}`);
     }
 
-    expEl.value = '2028 / 02 / 29';
-    expEl.dispatchEvent({ type: 'input' });
-    assert.equal(expEl.parentNode.classList.contains('field-invalid'), false);
+    yearEl.value = '2028';
+    monthEl.value = '02';
+    dayEl.value = '29';
+    dayEl.dispatchEvent({ type: 'input' });
+    assert.equal(expGroupEl.classList.contains('field-invalid'), false);
 
-    // Submit blocks non-leap Feb 29 and April 31 with field-invalid
-    for (const badFull of ['2026 / 02 / 29', '2026 / 04 / 31']) {
-      expEl.parentNode.classList.remove('field-invalid');
-      expEl.value = badFull;
+    // Submit blocks invalid year, month, non-leap Feb 29, and April 31 while focusing the offending segment
+    const submitInvalidCases = [
+      { y: '1999', m: '05', d: '01', focus: 'reg-expiry-year' },
+      { y: '2026', m: '13', d: '10', focus: 'reg-expiry-month' },
+      { y: '2026', m: '02', d: '29', focus: 'reg-expiry-day' },
+      { y: '2026', m: '04', d: '31', focus: 'reg-expiry-day' }
+    ];
+    for (const badFull of submitInvalidCases) {
+      expGroupEl.classList.remove('field-invalid');
+      yearEl.value = badFull.y;
+      monthEl.value = badFull.m;
+      dayEl.value = badFull.d;
+      h.clearFocusedId();
       h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
       await h.flushMicrotasks(8);
-      assert.equal(expEl.parentNode.classList.contains('field-invalid'), true, `expected submit blocked for ${badFull}`);
+      assert.equal(expGroupEl.classList.contains('field-invalid'), true, `expected submit blocked for ${JSON.stringify(badFull)}`);
+      assert.equal(h.getFocusedId(), badFull.focus, `expected focus ${badFull.focus}`);
       assert.equal(h.idbStores.products.size, 0);
     }
   });

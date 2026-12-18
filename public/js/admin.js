@@ -713,17 +713,16 @@
         var nameGrp = nameInp.closest('.input-inline-group');
         if (nameGrp) nameGrp.classList.remove('field-invalid');
       }
-      var expiryInp = $('edit-expiry');
-      if (expiryInp && typeof expiryInp.closest === 'function') {
-        var expiryGrp = expiryInp.closest('.input-inline-group');
-        if (expiryGrp) expiryGrp.classList.remove('field-invalid');
+      var expiryCtrl = getEditExpiryControl();
+      if (expiryCtrl.groupEl && expiryCtrl.groupEl.classList) {
+        expiryCtrl.groupEl.classList.remove('field-invalid');
       }
 
       $('edit-id').value = p.id || '';
       $('edit-name').value = p.name || '';
       $('edit-price').value = String(p.price != null ? Math.max(0, Math.floor(Number(p.price) || 0)) : 0);
       $('edit-stock').value = String(p.stock != null ? Math.max(0, Math.floor(Number(p.stock) || 0)) : 0);
-      $('edit-expiry').value = formatStoredExpiryDate(p.expiryDate || '');
+      setExpiryControlValue(expiryCtrl, p.expiryDate || '');
       $('edit-expiry-warn-days').value = String(p.expiryWarnDays != null ? Math.max(0, Math.floor(Number(p.expiryWarnDays) || 0)) : 30);
       $('edit-cost').value = String(p.cost != null ? Math.max(0, Math.floor(Number(p.cost) || 0)) : 0);
       $('edit-min-stock').value = String(p.minStock != null ? Math.max(0, Math.floor(Number(p.minStock) || 0)) : 5);
@@ -967,30 +966,67 @@
     return { ok: true, empty: false, year: year, month: month, day: day, error: '' };
   }
 
-  function isPartialExpiryInvalid(raw) {
+  function parseExpiryParts(raw) {
     var txt = String(raw == null ? '' : raw).trim();
-    if (!txt) return false;
+    if (!txt) return { y: '', m: '', d: '' };
+    var m3 = /^(\d{0,4})\s*[-/.]\s*(\d{0,2})\s*[-/.]\s*(\d{0,2})$/.exec(txt);
+    if (m3) {
+      return { y: m3[1], m: m3[2], d: m3[3] };
+    }
+    var m2 = /^(\d{0,4})\s*[-/.]\s*(\d{0,2})$/.exec(txt);
+    if (m2) {
+      return { y: m2[1], m: m2[2], d: '' };
+    }
     var d = sanitizeDigitsOnly(txt).slice(0, 8);
-    if (!d.length) return false;
-    if (d.length === 1) return d !== '2';
-    if (d.length === 2) {
-      var y2 = Number(d);
-      return y2 < 20 || y2 > 21;
+    return {
+      y: d.slice(0, 4),
+      m: d.slice(4, 6),
+      d: d.slice(6, 8)
+    };
+  }
+
+  function composeExpiryFromParts(y, m, d) {
+    var ys = sanitizeDigitsOnly(y).slice(0, 4);
+    var ms = sanitizeDigitsOnly(m).slice(0, 2);
+    var ds = sanitizeDigitsOnly(d).slice(0, 2);
+    if (!ys && !ms && !ds) return '';
+    return ys + ' / ' + ms + ' / ' + ds;
+  }
+
+  function isPartialExpiryInvalid(raw) {
+    var p = parseExpiryParts(raw);
+    if (!p.y && !p.m && !p.d) return false;
+    var year = null;
+    if (p.y.length === 1) {
+      if (p.y !== '2') return true;
+    } else if (p.y.length === 2) {
+      var y2 = Number(p.y);
+      if (y2 < 20 || y2 > 21) return true;
+    } else if (p.y.length === 3) {
+      var y3 = Number(p.y);
+      if (y3 < 200 || y3 > 210) return true;
+    } else if (p.y.length === 4) {
+      year = Number(p.y);
+      if (year < EXPIRY_MIN_YEAR || year > EXPIRY_MAX_YEAR) return true;
     }
-    if (d.length === 3) {
-      var y3 = Number(d);
-      return y3 < 200 || y3 > 210;
-    }
-    var year = Number(d.slice(0, 4));
-    if (year < EXPIRY_MIN_YEAR || year > EXPIRY_MAX_YEAR) return true;
-    if (d.length === 5) return Number(d[4]) > 1;
-    if (d.length >= 6) {
-      var month = Number(d.slice(4, 6));
+
+    var month = null;
+    if (p.m.length === 1) {
+      if (Number(p.m) > 1) return true;
+    } else if (p.m.length === 2) {
+      month = Number(p.m);
       if (month < 1 || month > 12) return true;
-      if (d.length >= 7) {
-        var maxDay = getDaysInMonth(year, month);
-        if (d.length === 7) return Number(d[6]) > Math.floor(maxDay / 10);
-        var day = Number(d.slice(6, 8));
+    }
+
+    if (p.d.length > 0) {
+      var maxDay = 31;
+      if (month !== null) {
+        maxDay = year !== null ? getDaysInMonth(year, month) : (month === 2 ? 29 : getDaysInMonth(2024, month));
+      }
+      if (p.d.length === 1) {
+        if (Number(p.d) > Math.floor(maxDay / 10)) return true;
+      } else if (p.d.length === 2) {
+        var day = Number(p.d);
         if (day < 1 || day > maxDay) return true;
       }
     }
@@ -1005,106 +1041,337 @@
   }
 
   function formatStoredExpiryDate(raw) {
-    var txt = String(raw == null ? '' : raw).trim();
-    if (!txt) return '';
-    var m = /^(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})$/.exec(txt);
-    if (m) {
-      return m[1] + ' / ' + m[2].padStart(2, '0') + ' / ' + m[3].padStart(2, '0');
+    var p = parseExpiryParts(raw);
+    if (!p.y && !p.m && !p.d) return '';
+    if (p.y.length === 4 && p.m.length >= 1 && p.d.length >= 1) {
+      return (
+        p.y +
+        ' / ' +
+        (p.m.length === 1 ? '0' + p.m : p.m) +
+        ' / ' +
+        (p.d.length === 1 ? '0' + p.d : p.d)
+      );
     }
-    return formatExpiryDateInput(txt);
+    return composeExpiryFromParts(p.y, p.m, p.d);
   }
 
-  function digitCountToExpiryOffset(formatted, digitCount) {
-    var pos = digitCount;
-    if (digitCount > 4) pos += 3;
-    if (digitCount > 6) pos += 3;
-    return Math.min(formatted.length, Math.max(0, pos));
+  function getEditExpiryControl() {
+    var hiddenEl = $('edit-expiry');
+    var groupEl =
+      $('edit-expiry-group') ||
+      (hiddenEl && typeof hiddenEl.closest === 'function' ? hiddenEl.closest('.input-inline-group') : null);
+    return {
+      groupEl: groupEl,
+      segmentsEl: $('edit-expiry-segments'),
+      yearEl: $('edit-expiry-year'),
+      monthEl: $('edit-expiry-month'),
+      dayEl: $('edit-expiry-day'),
+      hiddenEl: hiddenEl
+    };
   }
 
-  function bindExpiryDateInput(inputEl) {
-    if (!inputEl) return;
-    var composing = false;
-    function applyFormatted(targetDigitsBefore) {
-      var raw = String(inputEl.value || '');
-      var formatted = formatExpiryDateInput(raw);
-      if (formatted !== raw) {
-        inputEl.value = formatted;
+  function setExpiryControlValue(ctrl, raw) {
+    var formatted = formatStoredExpiryDate(raw || '');
+    if (!ctrl) return formatted;
+    var p = parseExpiryParts(formatted);
+    if (ctrl.yearEl) ctrl.yearEl.value = p.y;
+    if (ctrl.monthEl) ctrl.monthEl.value = p.m;
+    if (ctrl.dayEl) ctrl.dayEl.value = p.d;
+    if (ctrl.hiddenEl) {
+      ctrl.hiddenEl.value = formatted;
+      ctrl.hiddenEl._lastSyncedExpiry = formatted;
+    }
+    return formatted;
+  }
+
+  function readExpiryControlValue(ctrl) {
+    if (!ctrl || !ctrl.hiddenEl) return '';
+    if (!ctrl.yearEl || !ctrl.monthEl || !ctrl.dayEl) {
+      return formatStoredExpiryDate(ctrl.hiddenEl.value || '');
+    }
+    var hiddenVal = String(ctrl.hiddenEl.value || '');
+    if (hiddenVal !== String(ctrl.hiddenEl._lastSyncedExpiry || '')) {
+      setExpiryControlValue(ctrl, hiddenVal);
+      return String(ctrl.hiddenEl.value || '');
+    }
+    var val = composeExpiryFromParts(ctrl.yearEl.value, ctrl.monthEl.value, ctrl.dayEl.value);
+    ctrl.hiddenEl.value = val;
+    ctrl.hiddenEl._lastSyncedExpiry = val;
+    return val;
+  }
+
+  function focusInvalidExpirySegment(ctrl, validation) {
+    if (!ctrl) return;
+    var p = parseExpiryParts(readExpiryControlValue(ctrl));
+    var reason = validation && validation.reason;
+    var target = null;
+    if (reason === 'year' || p.y.length < 4) {
+      target = ctrl.yearEl;
+    } else if (reason === 'month' || p.m.length < 2) {
+      target = ctrl.monthEl;
+    } else if (reason === 'day' || p.d.length < 2) {
+      target = ctrl.dayEl;
+    } else {
+      target = ctrl.yearEl;
+    }
+    if (target && typeof target.focus === 'function') {
+      try {
+        target.focus();
+      } catch (_) {}
+    }
+  }
+
+  function bindExpiryDateInput(ctrl) {
+    if (!ctrl || !ctrl.yearEl || !ctrl.monthEl || !ctrl.dayEl) return;
+    var segs = [ctrl.yearEl, ctrl.monthEl, ctrl.dayEl];
+    var maxLens = [4, 2, 2];
+    var prevLens = [
+      String(ctrl.yearEl.value || '').length,
+      String(ctrl.monthEl.value || '').length,
+      String(ctrl.dayEl.value || '').length
+    ];
+
+    function focusAt(segIdx, pos) {
+      var target = segs[segIdx];
+      if (!target) return;
+      if (typeof target.focus === 'function') {
+        try {
+          target.focus();
+        } catch (_) {}
       }
-      if (typeof targetDigitsBefore === 'number' && typeof inputEl.setSelectionRange === 'function') {
-        var offset = digitCountToExpiryOffset(formatted, targetDigitsBefore);
-        try { inputEl.setSelectionRange(offset, offset); } catch (_) {}
+      if (typeof pos === 'number' && typeof target.setSelectionRange === 'function') {
+        var clamped = Math.max(0, Math.min(String(target.value || '').length, pos));
+        try {
+          target.setSelectionRange(clamped, clamped);
+        } catch (_) {}
       }
     }
-    inputEl.addEventListener('keydown', function (e) {
-      if (!e || composing || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
-      var val = String(inputEl.value || '');
-      var sStart = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : null;
-      var sEnd = typeof inputEl.selectionEnd === 'number' ? inputEl.selectionEnd : null;
-      if (e.key === 'Backspace' && sStart !== null && sStart === sEnd) {
-        if ((sStart === 7 || sStart === 12) && val.slice(sStart - 3, sStart) === ' / ') {
-          if (typeof e.preventDefault === 'function') e.preventDefault();
-          var digitsBefore = val.slice(0, sStart - 3).replace(/[^0-9]/g, '');
-          var digitsAfter = val.slice(sStart).replace(/[^0-9]/g, '');
-          var nextDigits = digitsBefore.slice(0, -1) + digitsAfter;
-          var nextVal = formatExpiryDateInput(nextDigits);
-          inputEl.value = nextVal;
-          if (typeof inputEl.setSelectionRange === 'function') {
-            var nextPos = digitCountToExpiryOffset(nextVal, Math.max(0, digitsBefore.length - 1));
-            try { inputEl.setSelectionRange(nextPos, nextPos); } catch (_) {}
-          }
-          return;
-        }
+
+    function syncFromSegments() {
+      var val = composeExpiryFromParts(segs[0].value, segs[1].value, segs[2].value);
+      if (ctrl.hiddenEl) {
+        ctrl.hiddenEl.value = val;
+        ctrl.hiddenEl._lastSyncedExpiry = val;
       }
-      if (e.key === 'Delete' && sStart !== null && sStart === sEnd) {
-        if ((sStart === 4 || sStart === 9) && val.slice(sStart, sStart + 3) === ' / ') {
-          if (typeof e.preventDefault === 'function') e.preventDefault();
-          var dBefore = val.slice(0, sStart).replace(/[^0-9]/g, '');
-          var dAfter = val.slice(sStart + 3).replace(/[^0-9]/g, '');
-          var combined = dBefore + dAfter.slice(1);
-          var formattedNext = formatExpiryDateInput(combined);
-          inputEl.value = formattedNext;
-          if (typeof inputEl.setSelectionRange === 'function') {
-            var posNext = digitCountToExpiryOffset(formattedNext, dBefore.length);
-            try { inputEl.setSelectionRange(posNext, posNext); } catch (_) {}
-          }
-          return;
-        }
+      if (ctrl.groupEl && ctrl.groupEl.classList) {
+        ctrl.groupEl.classList.toggle('field-invalid', isPartialExpiryInvalid(val));
       }
-      if (e.key && e.key.length === 1) {
-        if (/[^0-9]/.test(e.key)) {
-          if (typeof e.preventDefault === 'function') e.preventDefault();
-          return;
-        }
-        var currentDigits = val.replace(/[^0-9]/g, '');
-        var hasSelection = sStart !== null && sEnd !== null && sEnd > sStart;
-        if (currentDigits.length >= 8 && !hasSelection) {
-          if (typeof e.preventDefault === 'function') e.preventDefault();
-        }
-      }
-    });
-    inputEl.addEventListener('beforeinput', function (e) {
-      if (!e || composing || e.isComposing) return;
-      if (e.inputType === 'insertText' && typeof e.data === 'string' && /[^0-9]/.test(e.data)) {
+      return val;
+    }
+
+    var clickTarget = ctrl.segmentsEl || ctrl.groupEl;
+    if (clickTarget && typeof clickTarget.addEventListener === 'function') {
+      clickTarget.addEventListener('mousedown', function (e) {
+        if (!e) return;
+        if (e.target === segs[0] || e.target === segs[1] || e.target === segs[2]) return;
         if (typeof e.preventDefault === 'function') e.preventDefault();
-      }
-    });
-    inputEl.addEventListener('compositionstart', function () {
-      composing = true;
-    });
-    inputEl.addEventListener('compositionend', function () {
-      composing = false;
-      applyFormatted();
-    });
-    inputEl.addEventListener('input', function () {
-      if (composing) return;
-      var sStart = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : null;
-      var digitsBeforeCursor = sStart !== null ? String(inputEl.value || '').slice(0, sStart).replace(/[^0-9]/g, '').length : null;
-      applyFormatted(digitsBeforeCursor);
-    });
-    inputEl.addEventListener('blur', function () {
-      composing = false;
-      applyFormatted();
-    });
+        var firstEmptyIdx = segs[0].value.length < 4 ? 0 : (segs[1].value.length < 2 ? 1 : 2);
+        focusAt(firstEmptyIdx, segs[firstEmptyIdx].value.length);
+      });
+      clickTarget.addEventListener('click', function (e) {
+        if (!e) return;
+        if (e.target === segs[0] || e.target === segs[1] || e.target === segs[2]) return;
+        var firstEmptyIdx = segs[0].value.length < 4 ? 0 : (segs[1].value.length < 2 ? 1 : 2);
+        focusAt(firstEmptyIdx, segs[firstEmptyIdx].value.length);
+      });
+    }
+
+    for (var sIdx = 0; sIdx < segs.length; sIdx++) {
+      (function (seg, idx) {
+        var composing = false;
+        seg.addEventListener('keydown', function (e) {
+          if (!e || composing || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+          var val = String(seg.value || '');
+          var sStart = typeof seg.selectionStart === 'number' ? seg.selectionStart : null;
+          var sEnd = typeof seg.selectionEnd === 'number' ? seg.selectionEnd : null;
+
+          var isBackspace = e.key === 'Backspace' || e.keyCode === 8 || e.which === 8;
+          if (isBackspace && idx > 0 && sStart === sEnd && (val === '' || sStart === 0)) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            var targetIdx = idx - 1;
+            if (val === '') {
+              while (targetIdx > 0 && String(segs[targetIdx].value || '') === '') {
+                targetIdx--;
+              }
+            }
+            var targetSeg = segs[targetIdx];
+            var targetVal = String(targetSeg.value || '');
+            if (targetVal.length > 0) {
+              targetSeg.value = targetVal.slice(0, -1);
+              prevLens[targetIdx] = targetSeg.value.length;
+            }
+            focusAt(targetIdx, String(targetSeg.value || '').length);
+            syncFromSegments();
+            return;
+          }
+
+          if (e.key === 'Delete' && idx < 2 && sStart !== null && sStart === sEnd && sStart === val.length) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            focusAt(idx + 1, 0);
+            return;
+          }
+
+          if (e.key === 'ArrowLeft' && idx > 0 && sStart === 0 && sEnd === 0) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            focusAt(idx - 1, String(segs[idx - 1].value || '').length);
+            return;
+          }
+
+          if (e.key === 'ArrowRight' && idx < 2 && sStart !== null && sStart === sEnd && sStart === val.length) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            focusAt(idx + 1, 0);
+            return;
+          }
+
+          if (e.key && e.key.length === 1) {
+            if (/[^0-9]/.test(e.key)) {
+              if (typeof e.preventDefault === 'function') e.preventDefault();
+              return;
+            }
+            var hasSelection = sStart !== null && sEnd !== null && sEnd > sStart;
+            if (val.length >= maxLens[idx] && !hasSelection) {
+              if (typeof e.preventDefault === 'function') e.preventDefault();
+              if (
+                (sStart === null || sStart === maxLens[idx]) &&
+                idx < 2 &&
+                String(segs[idx + 1].value || '').length < maxLens[idx + 1]
+              ) {
+                var nextSeg = segs[idx + 1];
+                nextSeg.value = (String(nextSeg.value || '') + e.key).slice(0, maxLens[idx + 1]);
+                prevLens[idx + 1] = nextSeg.value.length;
+                if (nextSeg.value.length === maxLens[idx + 1] && idx + 1 < 2 && String(segs[idx + 2].value || '') === '') {
+                  focusAt(idx + 2, 0);
+                } else {
+                  focusAt(idx + 1, nextSeg.value.length);
+                }
+                syncFromSegments();
+              }
+            }
+          }
+        });
+
+        seg.addEventListener('beforeinput', function (e) {
+          if (!e || composing || e.isComposing) return;
+          if (e.inputType === 'insertText' && typeof e.data === 'string' && /[^0-9]/.test(e.data)) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+          }
+        });
+
+        seg.addEventListener('paste', function (e) {
+          var clipText =
+            e && e.clipboardData && typeof e.clipboardData.getData === 'function'
+              ? e.clipboardData.getData('text')
+              : '';
+          if (!clipText) return;
+          var hasDelimiter = /[-/.]/.test(clipText);
+          var digits = sanitizeDigitsOnly(clipText);
+          if (hasDelimiter || digits.length > maxLens[idx]) {
+            if (typeof e.preventDefault === 'function') e.preventDefault();
+            var targetStr = hasDelimiter ? formatStoredExpiryDate(clipText) : formatExpiryDateInput(digits);
+            var parsed = parseExpiryParts(targetStr);
+            segs[0].value = parsed.y;
+            segs[1].value = parsed.m;
+            segs[2].value = parsed.d;
+            for (var pi = 0; pi < 3; pi++) prevLens[pi] = segs[pi].value.length;
+            syncFromSegments();
+            var lastIdx = parsed.d ? 2 : (parsed.m ? 1 : 0);
+            focusAt(lastIdx, segs[lastIdx].value.length);
+          }
+        });
+
+        seg.addEventListener('compositionstart', function () {
+          composing = true;
+        });
+
+        seg.addEventListener('compositionend', function () {
+          composing = false;
+          var rawVal = String(seg.value || '');
+          var cleaned = sanitizeDigitsOnly(rawVal);
+          if (cleaned.length > maxLens[idx]) {
+            var cursorSeg = idx;
+            var rem = cleaned;
+            for (var k = idx; k < 3; k++) {
+              var take = rem.slice(0, maxLens[k]);
+              segs[k].value = take;
+              prevLens[k] = take.length;
+              rem = rem.slice(maxLens[k]);
+              cursorSeg = k;
+              if (!rem) break;
+            }
+            focusAt(cursorSeg, segs[cursorSeg].value.length);
+          } else {
+            seg.value = cleaned;
+            prevLens[idx] = cleaned.length;
+          }
+          syncFromSegments();
+        });
+
+        seg.addEventListener('input', function () {
+          if (composing) return;
+          var rawVal = String(seg.value || '');
+          var cleaned = sanitizeDigitsOnly(rawVal);
+          if (cleaned.length > maxLens[idx]) {
+            var cursorSeg = idx;
+            var rem = cleaned;
+            for (var k = idx; k < 3; k++) {
+              var take = rem.slice(0, maxLens[k]);
+              segs[k].value = take;
+              prevLens[k] = take.length;
+              rem = rem.slice(maxLens[k]);
+              cursorSeg = k;
+              if (!rem) break;
+            }
+            if (rem === '' && cursorSeg < 2 && prevLens[cursorSeg] === maxLens[cursorSeg]) {
+              focusAt(cursorSeg + 1, 0);
+            } else {
+              focusAt(cursorSeg, segs[cursorSeg].value.length);
+            }
+            syncFromSegments();
+            return;
+          }
+          if (cleaned !== rawVal) {
+            seg.value = cleaned;
+          }
+          var prevLen = prevLens[idx];
+          prevLens[idx] = cleaned.length;
+          var sEnd = typeof seg.selectionEnd === 'number' ? seg.selectionEnd : null;
+          if (
+            cleaned.length === maxLens[idx] &&
+            prevLen < maxLens[idx] &&
+            idx < 2 &&
+            (sEnd === null || sEnd === cleaned.length)
+          ) {
+            focusAt(idx + 1, 0);
+          }
+          syncFromSegments();
+        });
+
+        seg.addEventListener('blur', function (e) {
+          composing = false;
+          var cleaned = sanitizeDigitsOnly(seg.value).slice(0, maxLens[idx]);
+          if (cleaned !== String(seg.value || '')) {
+            seg.value = cleaned;
+          }
+          prevLens[idx] = cleaned.length;
+          var val = composeExpiryFromParts(segs[0].value, segs[1].value, segs[2].value);
+          if (ctrl.hiddenEl) {
+            ctrl.hiddenEl.value = val;
+            ctrl.hiddenEl._lastSyncedExpiry = val;
+          }
+          var related = e && e.relatedTarget ? e.relatedTarget : null;
+          if (related && segs.indexOf(related) !== -1) {
+            return;
+          }
+          if (ctrl.groupEl && ctrl.groupEl.classList) {
+            if (val !== '') {
+              ctrl.groupEl.classList.toggle('field-invalid', !validateExpiryDate(val).ok);
+            } else {
+              ctrl.groupEl.classList.remove('field-invalid');
+            }
+          }
+        });
+      })(segs[sIdx], sIdx);
+    }
   }
 
   function parseNumericField(raw) {
@@ -1126,18 +1393,20 @@
     }
     if (nameGrp) nameGrp.classList.remove('field-invalid');
 
-    var expiryInp = $('edit-expiry');
-    var expiryGrp = expiryInp && typeof expiryInp.closest === 'function' ? expiryInp.closest('.input-inline-group') : null;
-    var expiryVal = formatStoredExpiryDate(expiryInp ? expiryInp.value : '');
-    if (expiryInp) expiryInp.value = expiryVal;
+    var expiryCtrl = getEditExpiryControl();
+    var expiryVal = readExpiryControlValue(expiryCtrl);
     var expCheck = validateExpiryDate(expiryVal);
     if (!expCheck.ok) {
-      if (expiryGrp) expiryGrp.classList.add('field-invalid');
+      if (expiryCtrl.groupEl && expiryCtrl.groupEl.classList) {
+        expiryCtrl.groupEl.classList.add('field-invalid');
+      }
       showToast(expCheck.error, true);
-      if (expiryInp) expiryInp.focus();
+      focusInvalidExpirySegment(expiryCtrl, expCheck);
       return;
     }
-    if (expiryGrp) expiryGrp.classList.remove('field-invalid');
+    if (expiryCtrl.groupEl && expiryCtrl.groupEl.classList) {
+      expiryCtrl.groupEl.classList.remove('field-invalid');
+    }
 
     var payload = {
       name: name,
@@ -1656,19 +1925,7 @@
     bindDigitsOnlyInput($('edit-cost'));
     bindDigitsOnlyInput($('edit-stock'));
     bindDigitsOnlyInput($('edit-min-stock'));
-    bindExpiryDateInput($('edit-expiry'));
-    $('edit-expiry').addEventListener('input', function () {
-      var grp = typeof this.closest === 'function' ? this.closest('.input-inline-group') : null;
-      var valStr = String(this.value || '').trim();
-      if (grp) grp.classList.toggle('field-invalid', isPartialExpiryInvalid(valStr));
-    });
-    $('edit-expiry').addEventListener('blur', function () {
-      var grp = typeof this.closest === 'function' ? this.closest('.input-inline-group') : null;
-      var valStr = String(this.value || '').trim();
-      if (grp && valStr !== '') {
-        grp.classList.toggle('field-invalid', !validateExpiryDate(valStr).ok);
-      }
-    });
+    bindExpiryDateInput(getEditExpiryControl());
     bindDigitsOnlyInput($('edit-expiry-warn-days'));
 
     // 10-slot photo grid actions (click empty -> upload, double-click -> preview, 500ms long-press or right-click -> replace/delete)
