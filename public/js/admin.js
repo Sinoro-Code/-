@@ -922,6 +922,80 @@
   }
 
   var EXPIRY_DATE_FULL_RE = /^\d{4} \/ \d{2} \/ \d{2}$/;
+  var EXPIRY_MIN_YEAR = 2000;
+  var EXPIRY_MAX_YEAR = 2100;
+
+  function getDaysInMonth(year, month) {
+    if (month === 2) {
+      var isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+      return isLeap ? 29 : 28;
+    }
+    if (month === 4 || month === 6 || month === 9 || month === 11) return 30;
+    return 31;
+  }
+
+  function validateExpiryDate(raw) {
+    var txt = String(raw == null ? '' : raw).trim();
+    if (!txt) return { ok: true, empty: true, error: '' };
+    if (!EXPIRY_DATE_FULL_RE.test(txt)) {
+      return { ok: false, empty: false, reason: 'format', error: '效期格式須為 XXXX / XX / XX' };
+    }
+    var parts = txt.split(' / ');
+    var year = Number(parts[0]);
+    var month = Number(parts[1]);
+    var day = Number(parts[2]);
+    if (year < EXPIRY_MIN_YEAR || year > EXPIRY_MAX_YEAR) {
+      return {
+        ok: false,
+        empty: false,
+        reason: 'year',
+        error: '效期年份不合理（須介於 ' + EXPIRY_MIN_YEAR + '–' + EXPIRY_MAX_YEAR + ' 年）'
+      };
+    }
+    if (month < 1 || month > 12) {
+      return { ok: false, empty: false, reason: 'month', error: '效期月份不正確（須為 01–12 月）' };
+    }
+    var maxDay = getDaysInMonth(year, month);
+    if (day < 1 || day > maxDay) {
+      return {
+        ok: false,
+        empty: false,
+        reason: 'day',
+        error: year + ' 年 ' + month + ' 月僅有 ' + maxDay + ' 天，效期日期不正確'
+      };
+    }
+    return { ok: true, empty: false, year: year, month: month, day: day, error: '' };
+  }
+
+  function isPartialExpiryInvalid(raw) {
+    var txt = String(raw == null ? '' : raw).trim();
+    if (!txt) return false;
+    var d = sanitizeDigitsOnly(txt).slice(0, 8);
+    if (!d.length) return false;
+    if (d.length === 1) return d !== '2';
+    if (d.length === 2) {
+      var y2 = Number(d);
+      return y2 < 20 || y2 > 21;
+    }
+    if (d.length === 3) {
+      var y3 = Number(d);
+      return y3 < 200 || y3 > 210;
+    }
+    var year = Number(d.slice(0, 4));
+    if (year < EXPIRY_MIN_YEAR || year > EXPIRY_MAX_YEAR) return true;
+    if (d.length === 5) return Number(d[4]) > 1;
+    if (d.length >= 6) {
+      var month = Number(d.slice(4, 6));
+      if (month < 1 || month > 12) return true;
+      if (d.length >= 7) {
+        var maxDay = getDaysInMonth(year, month);
+        if (d.length === 7) return Number(d[6]) > Math.floor(maxDay / 10);
+        var day = Number(d.slice(6, 8));
+        if (day < 1 || day > maxDay) return true;
+      }
+    }
+    return false;
+  }
 
   function formatExpiryDateInput(raw) {
     var d = sanitizeDigitsOnly(raw).slice(0, 8);
@@ -1056,9 +1130,10 @@
     var expiryGrp = expiryInp && typeof expiryInp.closest === 'function' ? expiryInp.closest('.input-inline-group') : null;
     var expiryVal = formatStoredExpiryDate(expiryInp ? expiryInp.value : '');
     if (expiryInp) expiryInp.value = expiryVal;
-    if (expiryVal && !EXPIRY_DATE_FULL_RE.test(expiryVal)) {
+    var expCheck = validateExpiryDate(expiryVal);
+    if (!expCheck.ok) {
       if (expiryGrp) expiryGrp.classList.add('field-invalid');
-      showToast('效期格式須為 XXXX / XX / XX', true);
+      showToast(expCheck.error, true);
       if (expiryInp) expiryInp.focus();
       return;
     }
@@ -1585,7 +1660,14 @@
     $('edit-expiry').addEventListener('input', function () {
       var grp = typeof this.closest === 'function' ? this.closest('.input-inline-group') : null;
       var valStr = String(this.value || '').trim();
-      if (grp && (!valStr || EXPIRY_DATE_FULL_RE.test(valStr))) grp.classList.remove('field-invalid');
+      if (grp) grp.classList.toggle('field-invalid', isPartialExpiryInvalid(valStr));
+    });
+    $('edit-expiry').addEventListener('blur', function () {
+      var grp = typeof this.closest === 'function' ? this.closest('.input-inline-group') : null;
+      var valStr = String(this.value || '').trim();
+      if (grp && valStr !== '') {
+        grp.classList.toggle('field-invalid', !validateExpiryDate(valStr).ok);
+      }
     });
     bindDigitsOnlyInput($('edit-expiry-warn-days'));
 

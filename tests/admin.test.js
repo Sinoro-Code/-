@@ -382,6 +382,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('function formatExpiryDateInput('));
     assert.ok(jsText.includes('function formatStoredExpiryDate('));
     assert.ok(jsText.includes('function bindExpiryDateInput('));
+    assert.ok(jsText.includes('function getDaysInMonth('));
+    assert.ok(jsText.includes('function validateExpiryDate('));
+    assert.ok(jsText.includes('function isPartialExpiryInvalid('));
 
     const cssRes = await fetch(`${baseUrl}/css/admin.css`);
     assert.equal(cssRes.status, 200);
@@ -2421,5 +2424,115 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(expEval.status, 'soon');
     assert.equal(typeof expEval.daysToExpiry, 'number');
     assert.ok(expEval.daysToExpiry > 0 && expEval.daysToExpiry <= 30);
+
+    // Impossible calendar dates must not trigger false alerts in evaluateExpiry
+    assert.equal(storageEngine.evaluateExpiry('2026 / 02 / 29', 30, Date.UTC(2026, 1, 15)).status, 'none');
+    assert.equal(storageEngine.evaluateExpiry('2026 / 04 / 31', 30, Date.UTC(2026, 3, 20)).status, 'none');
+
+    // isPartialExpiryInvalid flags impossible segments immediately while allowing valid prefixes
+    assert.equal(sandbox.isPartialExpiryInvalid('1999'), true);
+    assert.equal(sandbox.isPartialExpiryInvalid('2026 / 2'), true);
+    assert.equal(sandbox.isPartialExpiryInvalid('2026 / 13'), true);
+    assert.equal(sandbox.isPartialExpiryInvalid('2026 / 02 / 3'), true);
+    assert.equal(sandbox.isPartialExpiryInvalid('2028 / 02 / 29'), false);
+    assert.equal(sandbox.isPartialExpiryInvalid('2027 / 06'), false);
+    assert.equal(sandbox.isPartialExpiryInvalid(''), false);
+
+    // Admin saveDrawerProduct blocks invalid Gregorian calendar dates (years, months, days, non-leap Feb 29, 2100 century)
+    const payloadsBefore = sentPayloads.length;
+    const badCalendarDates = [
+      '1999 / 05 / 01',
+      '2101 / 01 / 01',
+      '2026 / 13 / 10',
+      '2026 / 04 / 31',
+      '2026 / 02 / 29',
+      '2100 / 02 / 29',
+      '2028 / 02 / 30'
+    ];
+    for (const badDate of badCalendarDates) {
+      expiryInp.group.classList.remove('field-invalid');
+      expiryInp.value = badDate;
+      await sandbox.saveDrawerProduct();
+      assert.equal(sentPayloads.length, payloadsBefore, `saveDrawerProduct must reject ${badDate}`);
+      assert.equal(expiryInp.group.classList.contains('field-invalid'), true, `expected field-invalid for ${badDate}`);
+      const lastToast = toastMsgs[toastMsgs.length - 1];
+      assert.ok(lastToast && lastToast.isErr && lastToast.msg, `expected error toast for ${badDate}`);
+    }
+
+    // Valid leap-year date saves cleanly and clears field-invalid
+    expiryInp.value = '2028 / 02 / 29';
+    await sandbox.saveDrawerProduct();
+    assert.equal(sentPayloads.length, payloadsBefore + 1);
+    assert.equal(sentPayloads[sentPayloads.length - 1].expiryDate, '2028 / 02 / 29');
+    assert.equal(expiryInp.group.classList.contains('field-invalid'), false);
+
+    // Backend validateExpiryDate enforces 2000-2100, months 01-12, and actual month lengths + leap years
+    assert.equal(storageEngine.validateExpiryDate('').ok, true);
+    assert.equal(storageEngine.validateExpiryDate('2028 / 02 / 29').ok, true);
+    assert.equal(storageEngine.validateExpiryDate('2026 / 07 / 31').ok, true);
+    for (const badDate of badCalendarDates) {
+      const check = storageEngine.validateExpiryDate(badDate);
+      assert.equal(check.ok, false, `validateExpiryDate should reject ${badDate}`);
+      assert.ok(check.error);
+    }
+
+    // Live API POST & PATCH reject invalid calendar dates with HTTP 400 and accept valid leap-year date
+    const tempId = `cal-val-${Date.now()}`;
+    for (const badApiDate of ['2026 / 02 / 29', '2026 / 13 / 01']) {
+      const badPost = await fetch(`${baseUrl}/api/products`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: tempId,
+          name: '效期檢驗測試商品',
+          category: '測試分類',
+          price: 100,
+          cost: 50,
+          stock: 10,
+          minStock: 2,
+          expiryDate: badApiDate
+        })
+      });
+      assert.equal(badPost.status, 400, `POST should reject ${badApiDate}`);
+      const badPostJson = await badPost.json();
+      assert.equal(badPostJson.ok, false);
+    }
+
+    const okPost = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: tempId,
+        name: '效期檢驗測試商品',
+        category: '測試分類',
+        price: 100,
+        cost: 50,
+        stock: 10,
+        minStock: 2,
+        expiryDate: '2028 / 02 / 29'
+      })
+    });
+    assert.equal(okPost.status, 201);
+
+    for (const badPatchDate of ['2026 / 02 / 29', '2026 / 04 / 31']) {
+      const badPatch = await fetch(`${baseUrl}/api/products/${tempId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expiryDate: badPatchDate })
+      });
+      assert.equal(badPatch.status, 400, `PATCH should reject ${badPatchDate}`);
+      const badPatchJson = await badPatch.json();
+      assert.equal(badPatchJson.ok, false);
+    }
+
+    const okPatch = await fetch(`${baseUrl}/api/products/${tempId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiryDate: '2028 / 02 / 29' })
+    });
+    assert.equal(okPatch.status, 200);
+
+    const cleanupDel = await fetch(`${baseUrl}/api/products/${tempId}`, { method: 'DELETE' });
+    assert.equal(cleanupDel.status, 200);
   });
 });

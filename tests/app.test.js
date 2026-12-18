@@ -1832,5 +1832,34 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     await h.flushMicrotasks(8);
     assert.equal(expEl.parentNode.classList.contains('field-invalid'), true);
     assert.equal(h.idbStores.products.size, 0);
+
+    // Real-time input marks impossible partial or full calendar dates invalid and clears on valid leap-year date
+    const badInputs = [
+      '1999',
+      '2026 / 2',
+      '2026 / 13',
+      '2026 / 02 / 3',
+      '2026 / 02 / 29',
+      '2026 / 04 / 31'
+    ];
+    for (const sample of badInputs) {
+      expEl.value = sample;
+      expEl.dispatchEvent({ type: 'input' });
+      assert.equal(expEl.parentNode.classList.contains('field-invalid'), true, `expected invalid for ${sample}`);
+    }
+
+    expEl.value = '2028 / 02 / 29';
+    expEl.dispatchEvent({ type: 'input' });
+    assert.equal(expEl.parentNode.classList.contains('field-invalid'), false);
+
+    // Submit blocks non-leap Feb 29 and April 31 with field-invalid
+    for (const badFull of ['2026 / 02 / 29', '2026 / 04 / 31']) {
+      expEl.parentNode.classList.remove('field-invalid');
+      expEl.value = badFull;
+      h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+      await h.flushMicrotasks(8);
+      assert.equal(expEl.parentNode.classList.contains('field-invalid'), true, `expected submit blocked for ${badFull}`);
+      assert.equal(h.idbStores.products.size, 0);
+    }
   });
 });

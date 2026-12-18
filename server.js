@@ -24,6 +24,7 @@ const {
   getMediaStats,
   collectOrphanMedia,
   getFirstProductPhoto,
+  validateExpiryDate,
   CatalogIndex,
   LatencyTracker
 } = require('./lib/storage-engine');
@@ -584,6 +585,12 @@ const server = http.createServer(async (req, res) => {
       if (!product.name) {
         return sendJSON(res, 400, { ok: false, error: '產品名稱為必填' });
       }
+      if (product.expiryDate !== undefined && String(product.expiryDate).trim() !== '') {
+        const expCheck = validateExpiryDate(String(product.expiryDate));
+        if (!expCheck.ok) {
+          return sendJSON(res, 400, { ok: false, error: expCheck.error });
+        }
+      }
       const now = Date.now();
       const existingIdx = store.products.findIndex(
         (p) =>
@@ -712,11 +719,18 @@ const server = http.createServer(async (req, res) => {
       }
       if (typeof body.price === 'number') product.price = Math.max(0, body.price);
       if (typeof body.cost === 'number') product.cost = Math.max(0, body.cost);
+      const nextExpiryDate = typeof body.expiryDate === 'string' ? body.expiryDate.trim() : null;
+      if (nextExpiryDate) {
+        const expCheck = validateExpiryDate(nextExpiryDate);
+        if (!expCheck.ok) {
+          return sendJSON(res, 400, { ok: false, error: expCheck.error });
+        }
+      }
       if (hasFiniteNumber(body.minStock)) product.minStock = Math.max(0, Number(body.minStock));
       if (hasFiniteNumber(body.expiryWarnDays)) {
         product.expiryWarnDays = Math.max(0, Math.floor(Number(body.expiryWarnDays)));
       }
-      if (typeof body.expiryDate === 'string') product.expiryDate = body.expiryDate.trim();
+      if (nextExpiryDate !== null) product.expiryDate = nextExpiryDate;
       if (typeof body.name === 'string' && body.name.trim()) product.name = body.name.trim();
       if (typeof body.category === 'string') product.category = normalizeCategory(body.category);
       if (typeof body.sku === 'string') product.sku = body.sku.trim();
