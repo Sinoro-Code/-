@@ -356,7 +356,7 @@ cd ~/- && git pull && systemctl --user restart jiku-server
   - 支援 Android 5.0 (API 21) 至 Android 15/16+（`targetSdkVersion="34"`），透過虛擬來源 `https://visionpos.local/index.html?v=390` 本地掛載打包網頁，使 WebRTC 相機、手電筒補光與 IndexedDB 100% 離線運作，並於 WebView 停用原生 `setOnLongClickListener(v -> true)` 與 `setLongClickable(false)`，避免長按彈出文字選取浮動工具列或右鍵系統選單。
   - [build-apk.sh](../build-apk.sh) 會自動下載輕量 Android Build-Tools 34 與 Platform 34，使用 `aapt2`、`javac --release 11`、`d8`、`zipalign` 及 `apksigner`（同時啟用 **v1 + v2 + v3** 三重簽章）產出 `即庫系統.apk`。
 - **全系統一致視覺規範（淺色翡翠綠為主、琥珀色為輔）**：
-  - 全系統（前台 APP、`/admin` 網頁後台、單檔 `即庫系統.html`、`manifest.json`/`icon.svg` 及 Android APK 啟動圖示與 WebView 殼層）統一採用淺玉綠夜明底色（`#F2F8F5`／`hsl(154, 28%, 96%)` 畫布搭配 `#FFFFFF` 純白卡片浮層）為基調，並於 Android 採用 `Theme.DeviceDefault.Light.NoActionBar` 與深色系統列圖示（API 23+／26+ 自動切換 `LIGHT_STATUS_BAR`／`LIGHT_NAVIGATION_BAR`，低版本維持 `#0C885A` 翡翠綠深底以保對比）；以**翡翠綠（Emerald `hsl(158, 84%, 29%)`）**作為主要結構、焦點外框與庫銷總值視覺重心，搭配**琥珀色（Amber `hsl(34, 92%, 40%)`）**作為分頁指示、成本／價格高亮、即時同步節點與低庫／效期預警輔助色，並保留危險警示紅（`hsl(352, 78%, 48%)`）專責零庫存、已過期、刪除確認與 PIN 驗證錯誤提示。
+  - 全系統（前台 APP、`/admin` 網頁後台、單檔 `即庫系統.html`、`manifest.json`/`icon.svg` 及 Android APK 啟動圖示與 WebView 殼層）統一採用淺玉綠夜明底色（`#F2F8F5`／`hsl(154, 28%, 96%)` 畫布搭配 `#FFFFFF` 純白卡片浮層）為基調，並於 Android 採用 `Theme.DeviceDefault.Light.NoActionBar` 與深色系統列圖示（API 23+／26+ 自動切換 `LIGHT_STATUS_BAR`／`LIGHT_NAVIGATION_BAR`，低版本維持 `#0C885A` 翡翠綠深底以保對比）；以**翡翠綠（Emerald `hsl(158, 84%, 29%)`）**作為主要結構、焦點外框與庫銷總值視覺重心，搭配**琥珀色（Amber `hsl(34, 92%, 40%)`）**作為分頁指示、成本／價格高亮、即時同步節點與低庫／效期預警輔助色，並保留危險警示紅（`hsl(352, 78%, 48%)`）專責零庫存、已過期、刪除確認與 PIN 驗證錯誤提示；前台底部懸浮功能鍵（`掃描`、`📸 拍照`、`庫存`、`取消`、`存檔`）全面採用統一的霧玉白翡翠綠邊框膠囊樣式。
 
 ### 8.2 本地驗證與 GitHub Actions 自動發布
 

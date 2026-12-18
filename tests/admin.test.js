@@ -403,6 +403,21 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     for (const legacyToken of ['hsl(162, 30%', 'hsl(162, 26%', 'hsl(216,', 'hsl(215,', 'hsla(214,', 'hsl(198,', '#05070b', '#060e0b', '#0b0f14', 'rgba(10, 15, 23', 'rgba(6, 9, 14', 'rgba(8, 20, 15', 'rgba(4, 12, 9']) {
       assert.equal(appCssText.includes(legacyToken), false, `styles.css should not contain dark/legacy color ${legacyToken}`);
     }
+    const tabStart = appCssText.indexOf('\n.merchant-tab {');
+    const tabEnd = appCssText.indexOf('\n.tab-icon {');
+    const pillStart = appCssText.indexOf('\n.btn-capture-pill {');
+    const pillEnd = appCssText.indexOf('\n.photo-preview-box {');
+    assert.ok(tabStart > 0 && tabEnd > tabStart);
+    assert.ok(pillStart > 0 && pillEnd > pillStart);
+    const tabRuleBlock = appCssText.slice(tabStart, tabEnd);
+    const pillRuleBlock = appCssText.slice(pillStart, pillEnd);
+    for (const block of [tabRuleBlock, pillRuleBlock]) {
+      assert.ok(block.includes('background-color: rgba(255, 255, 255, 0.92);'));
+      assert.ok(block.includes('color: hsl(160, 72%, 20%);'));
+      assert.ok(block.includes('border: 1.5px solid var(--accent-primary);'));
+    }
+    assert.equal(appCssText.includes('.merchant-tabs:not(.edit-mode) .merchant-tab.active'), false);
+    assert.equal(appCssText.includes('.merchant-tabs.edit-mode #tab-btn-register'), false);
 
     const adminPageRes = await fetch(`${baseUrl}/admin`);
     assert.equal(adminPageRes.status, 200);
