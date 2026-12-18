@@ -133,6 +133,7 @@
     var inp = $('pin-input');
     if (inp) {
       inp.value = '';
+      inp.classList.remove('pin-invalid');
       setTimeout(function () { inp.focus(); }, 30);
     }
   }
@@ -140,6 +141,8 @@
   function hidePinGate() {
     var modal = $('pin-gate-modal');
     if (modal) modal.classList.add('hidden');
+    var inp = $('pin-input');
+    if (inp) inp.classList.remove('pin-invalid');
   }
 
   async function checkAuthStatus() {
@@ -1598,10 +1601,22 @@
     });
 
     // PIN Login / Logout
+    $('pin-input').addEventListener('input', function () {
+      this.classList.remove('pin-invalid');
+    });
+
     $('pin-login-form').addEventListener('submit', async function (e) {
       e.preventDefault();
       var pinInp = $('pin-input');
       var pin = pinInp ? pinInp.value : '';
+      if (!pin.trim()) {
+        if (pinInp) {
+          pinInp.classList.add('pin-invalid');
+          pinInp.value = '';
+          pinInp.focus();
+        }
+        return;
+      }
       try {
         var res = await fetch('/api/admin/auth/login', {
           method: 'POST',
@@ -1611,8 +1626,8 @@
         });
         var data = await res.json();
         if (!res.ok || !data.ok) {
-          showToast(data.error || 'PIN 碼錯誤', true);
           if (pinInp) {
+            pinInp.classList.add('pin-invalid');
             pinInp.value = '';
             pinInp.focus();
           }
@@ -1625,8 +1640,11 @@
         connectSSE();
         loadSummaryAndProducts();
         showToast('已解鎖進入管理後台');
-      } catch (err) {
-        showToast(err.message || '連線失敗', true);
+      } catch (_) {
+        if (pinInp) {
+          pinInp.classList.add('pin-invalid');
+          pinInp.focus();
+        }
       }
     });
 

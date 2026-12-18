@@ -407,7 +407,7 @@
 
             <div class="form-field field-name input-inline-group">
               <label class="form-label-inline" for="edit-name">品名</label>
-              <input type="text" id="edit-name" class="input-control-inline" value="" required />
+              <input type="text" id="edit-name" class="input-control-inline" value="" />
             </div>
 
             <div class="form-field field-category input-inline-group">
@@ -464,10 +464,10 @@
 
   <!-- PIN Login Gate Overlay -->
   <div id="pin-gate-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-gate-title">
-    <form class="modal-card pin-card" id="pin-login-form">
+    <form class="modal-card pin-card" id="pin-login-form" novalidate>
       <h2 id="pin-gate-title">身份驗證</h2>
       <div class="field-group">
-        <input type="password" inputmode="numeric" id="pin-input" class="control-input mono pin-input" placeholder="輸入 PIN 碼" aria-label="輸入 PIN 碼" autocomplete="current-password" required />
+        <input type="password" inputmode="numeric" id="pin-input" class="control-input mono pin-input" placeholder="輸入 PIN 碼" aria-label="輸入 PIN 碼" autocomplete="off" />
       </div>
       <button type="submit" class="btn btn-primary" id="btn-pin-submit">解鎖</button>
     </form>

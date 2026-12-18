@@ -74,8 +74,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('>前台掃描</a>'), false);
     assert.equal(html.includes('>登出鎖定</button>'), false);
     assert.ok(html.includes('<h2 id="pin-gate-title">身份驗證</h2>'));
+    assert.ok(html.includes('id="pin-login-form" novalidate'));
     assert.ok(html.includes('placeholder="輸入 PIN 碼"'));
+    assert.ok(html.includes('autocomplete="off"'));
     assert.ok(html.includes('id="btn-pin-submit">解鎖</button>'));
+    assert.equal(html.includes('required'), false);
     assert.equal(html.includes('管理員身分驗證'), false);
     assert.equal(html.includes('此伺服器已啟用'), false);
     assert.equal(html.includes('管理員 PIN 碼'), false);
@@ -319,6 +322,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(jsText.includes('點擊上傳第 '), false);
     assert.equal(jsText.includes('pin-error-msg'), false);
     assert.equal(jsText.includes('已鎖定登出，請重新輸入 PIN 碼'), false);
+    assert.equal(jsText.includes('PIN 碼錯誤'), false);
+    assert.ok(jsText.includes("pinInp.classList.add('pin-invalid')"));
+    assert.ok(jsText.includes("classList.remove('pin-invalid')"));
 
     const cssRes = await fetch(`${baseUrl}/css/admin.css`);
     assert.equal(cssRes.status, 200);
@@ -362,6 +368,8 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(cssText.includes('.pin-card #pin-gate-title'));
     assert.ok(cssText.includes('.pin-card .pin-input'));
     assert.ok(cssText.includes('.pin-card .pin-input::placeholder'));
+    assert.ok(cssText.includes('.pin-card .pin-input.pin-invalid'));
+    assert.ok(cssText.includes('.pin-card .pin-input.pin-invalid:focus'));
     assert.equal(cssText.includes('.pin-error'), false);
     assert.equal(cssText.includes('.prod-sub'), false);
     assert.equal(cssText.includes('.inline-val'), false);

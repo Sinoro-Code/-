@@ -1210,10 +1210,18 @@ input, textarea, [contenteditable="true"] {
 
 .pin-card .pin-input {
   text-align: center;
+  border-color: var(--accent);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .pin-card .pin-input::placeholder {
   text-align: center;
+}
+
+.pin-card .pin-input.pin-invalid,
+.pin-card .pin-input.pin-invalid:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px hsla(352, 82%, 58%, 0.25);
 }
 
 .lightbox-card {
