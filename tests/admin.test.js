@@ -124,6 +124,13 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('效期最近優先'), false);
     assert.equal(html.includes('limit-select'), false);
     assert.equal(html.includes('btn-refresh-list'), false);
+    const toolbarSelectsBlock = html.slice(html.indexOf('<div class="toolbar-selects">'), html.indexOf('<div class="table-shell">'));
+    const theadBlock = html.slice(html.indexOf('<thead>'), html.indexOf('</thead>'));
+    assert.equal(toolbarSelectsBlock.includes('id="sort-select"'), false);
+    assert.ok(theadBlock.includes('class="th-expiry-sort"'));
+    assert.ok(theadBlock.includes('<span>效期</span>'));
+    assert.ok(theadBlock.includes('id="sort-select"'));
+    assert.ok(theadBlock.indexOf('<span>效期</span>') < theadBlock.indexOf('id="sort-select"'));
     assert.ok(html.includes('<th class="col-photo" aria-label="商品相片"></th>'));
     assert.ok(html.includes('<th class="col-product">品名</th>'));
     assert.ok(html.indexOf('<th class="col-photo" aria-label="商品相片"></th>') < html.indexOf('<th class="col-product">品名</th>'));
@@ -331,6 +338,8 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     const cssText = await cssRes.text();
     assert.ok(cssText.includes('.col-photo'));
     assert.ok(cssText.includes('.col-product'));
+    assert.ok(cssText.includes('.th-expiry-sort'));
+    assert.ok(cssText.includes('.th-sort-select'));
     assert.equal(cssText.includes('.prod-cell'), false);
     assert.equal(cssText.includes('.prod-info'), false);
     assert.ok(cssText.includes('.edit-panel'));
