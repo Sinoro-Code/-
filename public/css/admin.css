@@ -1,48 +1,48 @@
 /* ==========================================================================
    即庫系統 · Web Data Admin Console Design System
-   Zero external assets | Obsidian Emerald & Warm Amber Craft Palette | Tabular Numerals
+   Zero external assets | Light Jade Emerald & Warm Amber Craft Palette | Tabular Numerals
    ========================================================================== */
 
 :root {
-  --bg-canvas: hsl(162, 30%, 6%);
-  --bg-surface: hsl(162, 26%, 10%);
-  --bg-elevated: hsl(162, 23%, 14%);
-  --bg-hover: hsl(162, 21%, 18%);
-  --bg-input: hsl(162, 28%, 8%);
+  --bg-canvas: hsl(154, 28%, 96%);
+  --bg-surface: hsl(0, 0%, 100%);
+  --bg-elevated: hsl(154, 24%, 93%);
+  --bg-hover: hsl(154, 24%, 89%);
+  --bg-input: hsl(154, 25%, 98%);
 
-  --text-primary: hsl(152, 22%, 95%);
-  --text-secondary: hsl(156, 14%, 74%);
-  --text-muted: hsl(158, 12%, 54%);
+  --text-primary: hsl(164, 42%, 12%);
+  --text-secondary: hsl(162, 18%, 34%);
+  --text-muted: hsl(160, 14%, 44%);
 
-  --accent: hsl(158, 76%, 44%);
-  --accent-hover: hsl(158, 78%, 50%);
-  --accent-soft: hsla(158, 76%, 44%, 0.16);
-  --accent-border: hsla(158, 76%, 44%, 0.34);
+  --accent: hsl(158, 84%, 29%);
+  --accent-hover: hsl(158, 86%, 24%);
+  --accent-soft: hsla(158, 78%, 34%, 0.11);
+  --accent-border: hsla(158, 76%, 32%, 0.32);
 
-  --amber: hsl(38, 92%, 54%);
-  --amber-hover: hsl(38, 95%, 62%);
-  --amber-soft: hsla(38, 92%, 54%, 0.16);
-  --amber-border: hsla(38, 92%, 54%, 0.34);
+  --amber: hsl(34, 92%, 40%);
+  --amber-hover: hsl(32, 94%, 33%);
+  --amber-soft: hsla(38, 92%, 50%, 0.13);
+  --amber-border: hsla(36, 90%, 44%, 0.36);
 
   --warn: var(--amber);
   --warn-soft: var(--amber-soft);
 
-  --danger: hsl(352, 82%, 58%);
-  --danger-hover: hsl(352, 82%, 64%);
-  --danger-soft: hsla(352, 82%, 58%, 0.16);
+  --danger: hsl(352, 78%, 48%);
+  --danger-hover: hsl(352, 82%, 41%);
+  --danger-soft: hsla(352, 78%, 48%, 0.10);
 
   --info: var(--amber);
   --info-soft: var(--amber-soft);
 
-  --border-subtle: hsla(156, 26%, 76%, 0.12);
-  --border-strong: hsla(156, 30%, 74%, 0.24);
+  --border-subtle: hsla(162, 28%, 22%, 0.11);
+  --border-strong: hsla(162, 28%, 22%, 0.22);
 
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
 
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
-  --shadow-lg: 0 20px 44px -12px rgba(0, 0, 0, 0.65);
+  --shadow-sm: 0 2px 8px hsla(162, 32%, 14%, 0.06);
+  --shadow-lg: 0 18px 40px -12px hsla(162, 36%, 12%, 0.18);
 
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', ui-monospace, Menlo, monospace;
@@ -66,7 +66,7 @@ html, body {
   background-color: var(--bg-canvas);
   background-image:
     radial-gradient(ellipse 68% 42% at 14% 0%, hsla(158, 76%, 44%, 0.10), transparent 60%),
-    radial-gradient(ellipse 56% 36% at 88% 0%, hsla(38, 92%, 54%, 0.07), transparent 58%);
+    radial-gradient(ellipse 56% 36% at 88% 0%, hsla(38, 92%, 52%, 0.09), transparent 58%);
   background-attachment: fixed;
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -107,11 +107,11 @@ input, textarea, [contenteditable="true"] {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: hsla(156, 30%, 72%, 0.18);
+  background: hsla(162, 28%, 28%, 0.22);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: hsla(38, 92%, 54%, 0.42);
+  background: hsla(36, 90%, 44%, 0.55);
 }
 
 /* Sticky Command Topbar */
@@ -124,9 +124,10 @@ input, textarea, [contenteditable="true"] {
   justify-content: space-between;
   gap: 16px;
   padding: 10px 20px;
-  background: hsla(162, 26%, 10%, 0.90);
+  background: hsla(154, 30%, 99%, 0.88);
   backdrop-filter: blur(12px);
-  border-bottom: 1px solid hsla(158, 76%, 44%, 0.20);
+  border-bottom: 1px solid hsla(158, 76%, 32%, 0.18);
+  box-shadow: 0 2px 10px hsla(162, 32%, 14%, 0.05);
 }
 
 .topbar-brand {
@@ -140,7 +141,7 @@ input, textarea, [contenteditable="true"] {
   width: 34px;
   height: 34px;
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, hsla(158, 76%, 44%, 0.22), hsla(38, 92%, 54%, 0.16));
+  background: linear-gradient(135deg, hsla(158, 78%, 38%, 0.16), hsla(38, 92%, 52%, 0.16));
   color: var(--accent);
   display: grid;
   place-items: center;
@@ -165,7 +166,7 @@ input, textarea, [contenteditable="true"] {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: var(--bg-input);
+  background: var(--bg-elevated);
   padding: 4px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
@@ -189,13 +190,13 @@ input, textarea, [contenteditable="true"] {
 
 .nav-tab:hover {
   color: var(--text-primary);
-  background: hsla(158, 76%, 44%, 0.08);
+  background: hsla(158, 78%, 34%, 0.09);
 }
 
 .nav-tab.active {
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   color: var(--text-primary);
-  box-shadow: inset 0 -2px 0 var(--amber), 0 1px 4px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 -2px 0 var(--amber), 0 1px 4px hsla(162, 32%, 14%, 0.10);
 }
 
 .nav-tab.active svg {
@@ -220,7 +221,7 @@ input, textarea, [contenteditable="true"] {
   gap: 6px;
   padding: 4px 10px;
   border-radius: 999px;
-  background: var(--bg-input);
+  background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   font-size: 12px;
   color: var(--text-secondary);
@@ -277,20 +278,20 @@ input, textarea, [contenteditable="true"] {
 
 .btn-primary {
   background: var(--accent);
-  color: #041b12;
+  color: #ffffff;
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
-  box-shadow: 0 4px 14px hsla(158, 76%, 44%, 0.28);
+  box-shadow: 0 4px 14px hsla(158, 84%, 29%, 0.24);
 }
 
 .btn-secondary {
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   color: var(--text-primary);
-  border-color: var(--border-subtle);
+  border-color: var(--border-strong);
 }
 .btn-secondary:hover:not(:disabled) {
-  background: var(--bg-hover);
+  background: var(--amber-soft);
   border-color: var(--amber-border);
   color: var(--amber-hover);
 }
@@ -309,7 +310,7 @@ input, textarea, [contenteditable="true"] {
 .btn-danger {
   background: var(--danger-soft);
   color: var(--danger);
-  border-color: hsla(352, 82%, 58%, 0.28);
+  border-color: hsla(352, 78%, 48%, 0.28);
 }
 .btn-danger:hover:not(:disabled) {
   background: var(--danger);
@@ -325,7 +326,7 @@ input, textarea, [contenteditable="true"] {
   height: 32px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   color: var(--text-secondary);
   font-size: 20px;
   line-height: 1;
@@ -335,7 +336,7 @@ input, textarea, [contenteditable="true"] {
 }
 .btn-icon:hover {
   color: var(--amber-hover);
-  background: var(--bg-hover);
+  background: var(--amber-soft);
   border-color: var(--amber-border);
 }
 
@@ -380,18 +381,19 @@ input, textarea, [contenteditable="true"] {
   gap: 4px;
   cursor: pointer;
   color: var(--text-primary);
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  box-shadow: var(--shadow-sm);
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .kpi-card:hover {
-  background: var(--bg-elevated);
+  background: hsl(154, 30%, 98%);
   border-color: var(--amber-border);
 }
 
 .kpi-card.active {
-  background: var(--bg-elevated);
+  background: hsla(158, 78%, 36%, 0.06);
   border-color: var(--accent-border);
-  box-shadow: inset 0 2px 0 var(--accent);
+  box-shadow: inset 0 3px 0 var(--accent), var(--shadow-sm);
 }
 
 .kpi-card.warn .kpi-val {
@@ -403,11 +405,11 @@ input, textarea, [contenteditable="true"] {
 }
 
 #kpi-card-value .kpi-val {
-  color: var(--accent-hover);
+  color: var(--accent);
 }
 
 #kpi-card-cost .kpi-val {
-  color: hsl(40, 90%, 64%);
+  color: var(--amber);
 }
 
 .kpi-label {
@@ -435,6 +437,7 @@ input, textarea, [contenteditable="true"] {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 10px 12px;
+  box-shadow: var(--shadow-sm);
 }
 
 .search-wrap {
@@ -458,19 +461,21 @@ input, textarea, [contenteditable="true"] {
   width: 100%;
   background: var(--bg-input);
   color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   padding: 7px 10px;
   font-family: inherit;
   font-size: 13px;
   outline: none;
-  transition: border-color 0.14s ease;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .control-input:focus,
 .control-select:focus,
 .control-textarea:focus {
   border-color: var(--accent);
+  background: #ffffff;
+  box-shadow: 0 0 0 2px hsla(158, 84%, 29%, 0.14);
 }
 
 .search-input {
@@ -530,7 +535,7 @@ input, textarea, [contenteditable="true"] {
 }
 
 .inventory-table thead th {
-  background: linear-gradient(180deg, var(--bg-elevated), hsl(162, 24%, 12%));
+  background: linear-gradient(180deg, hsl(154, 28%, 95%), hsl(154, 24%, 92%));
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 600;
@@ -551,7 +556,7 @@ input, textarea, [contenteditable="true"] {
 }
 
 .inventory-table tbody tr:hover {
-  background: hsla(158, 76%, 44%, 0.05);
+  background: hsla(158, 78%, 34%, 0.05);
 }
 
 .inventory-table tbody tr.ctx-active {
@@ -655,19 +660,19 @@ input, textarea, [contenteditable="true"] {
 .badge.ok {
   background: var(--accent-soft);
   color: var(--accent);
-  border-color: hsla(158, 76%, 42%, 0.25);
+  border-color: var(--accent-border);
 }
 
 .badge.warn {
   background: var(--warn-soft);
   color: var(--warn);
-  border-color: hsla(38, 92%, 54%, 0.25);
+  border-color: var(--amber-border);
 }
 
 .badge.danger {
   background: var(--danger-soft);
   color: var(--danger);
-  border-color: hsla(352, 82%, 58%, 0.25);
+  border-color: hsla(352, 78%, 48%, 0.28);
 }
 
 .badge.info {
@@ -795,7 +800,7 @@ input, textarea, [contenteditable="true"] {
   padding: 9px 12px;
   border-radius: var(--radius-sm);
   background: var(--danger-soft);
-  border: 1px solid hsla(352, 82%, 58%, 0.3);
+  border: 1px solid hsla(352, 78%, 48%, 0.28);
   color: var(--danger);
   font-size: 12.5px;
 }
@@ -908,7 +913,7 @@ input, textarea, [contenteditable="true"] {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(4, 12, 9, 0.80);
+  background: rgba(12, 32, 24, 0.42);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -926,9 +931,9 @@ input, textarea, [contenteditable="true"] {
 
 .edit-panel {
   background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.55);
+  box-shadow: var(--shadow-lg);
   overflow: hidden;
 }
 
@@ -958,7 +963,7 @@ input, textarea, [contenteditable="true"] {
   width: 100%;
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
+  background: var(--bg-surface);
   border: 1.5px solid var(--border-strong);
   overflow: hidden;
   cursor: pointer;
@@ -979,9 +984,13 @@ input, textarea, [contenteditable="true"] {
   }
 }
 
+.reg-photo-slot:hover {
+  border-color: var(--amber-border);
+}
+
 .reg-photo-slot.focused {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px hsla(158, 76%, 42%, 0.35);
+  box-shadow: 0 0 0 2px hsla(158, 84%, 29%, 0.28);
 }
 
 .reg-photo-slot.pressing {
@@ -1034,7 +1043,7 @@ input, textarea, [contenteditable="true"] {
   gap: 8px;
   width: 100%;
   min-width: 0;
-  background: var(--bg-canvas);
+  background: var(--bg-input);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
@@ -1063,7 +1072,7 @@ input, textarea, [contenteditable="true"] {
 .input-inline-group.field-invalid,
 .input-inline-group.field-invalid:focus-within {
   border-color: var(--danger);
-  box-shadow: 0 0 0 2px hsla(351, 82%, 58%, 0.28);
+  box-shadow: 0 0 0 2px hsla(352, 78%, 48%, 0.22);
 }
 
 .input-inline-group.field-invalid .form-label-inline {
@@ -1106,10 +1115,10 @@ input, textarea, [contenteditable="true"] {
   font-weight: 700;
   letter-spacing: 0.03em;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 6px 18px hsla(162, 36%, 12%, 0.14);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
 }
 
 .edit-pill-btn:active {
@@ -1118,28 +1127,30 @@ input, textarea, [contenteditable="true"] {
 
 .edit-pill-btn.cancel {
   color: var(--text-secondary);
-  background: rgba(11, 24, 19, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   border: 1px solid var(--border-strong);
 }
 
 .edit-pill-btn.cancel:hover {
   background: var(--bg-elevated);
   color: var(--text-primary);
+  border-color: var(--amber-border);
 }
 
 .edit-pill-btn.save {
   padding: 10px 22px;
-  background-color: rgba(8, 20, 15, 0.88);
-  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.28), hsla(38, 92%, 54%, 0.14));
-  border: 1px solid var(--accent);
-  color: var(--text-primary);
+  background-color: var(--accent);
+  background-image: linear-gradient(135deg, hsl(158, 84%, 29%), hsl(158, 74%, 34%));
+  border: 1.5px solid var(--accent);
+  color: #ffffff;
 }
 
 .edit-pill-btn.save:hover,
 .edit-pill-btn.save:active {
-  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.38), hsla(38, 92%, 54%, 0.22));
-  border-color: var(--accent-hover);
-  color: var(--text-primary);
+  background-image: linear-gradient(135deg, hsl(158, 86%, 24%), hsl(158, 76%, 30%));
+  border-color: var(--amber);
+  box-shadow: 0 8px 22px hsla(158, 84%, 29%, 0.28), 0 0 0 2px hsla(38, 92%, 50%, 0.24);
+  color: #ffffff;
   transform: scale(0.97);
 }
 
@@ -1151,7 +1162,7 @@ input, textarea, [contenteditable="true"] {
   z-index: 75;
   min-width: 148px;
   padding: 5px;
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
@@ -1197,7 +1208,7 @@ input, textarea, [contenteditable="true"] {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(4, 12, 9, 0.80);
+  background: rgba(12, 32, 24, 0.42);
   backdrop-filter: blur(6px);
   display: grid;
   place-items: center;
@@ -1243,7 +1254,7 @@ input, textarea, [contenteditable="true"] {
 .pin-card .pin-input.pin-invalid,
 .pin-card .pin-input.pin-invalid:focus {
   border-color: var(--danger);
-  box-shadow: 0 0 0 2px hsla(352, 82%, 58%, 0.25);
+  box-shadow: 0 0 0 2px hsla(352, 78%, 48%, 0.22);
 }
 
 .lightbox-card {
@@ -1296,7 +1307,7 @@ input, textarea, [contenteditable="true"] {
 .toast {
   padding: 10px 14px;
   border-radius: var(--radius-md);
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   color: var(--text-primary);
   font-size: 13px;

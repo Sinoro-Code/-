@@ -23,15 +23,15 @@
   var NEURAL_SCAN_INTERVAL_MS = 260;
   var NEURAL_LOW_BATTERY_INTERVAL_MS = 400;
 
-  // Clean dark SVG placeholder so broken image icons never render before first capture
+  // Clean light jade SVG placeholder so broken image icons never render before first capture
   var EMPTY_THUMB_DATA_URI =
     'data:image/svg+xml;utf8,' +
     encodeURIComponent(
       '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">' +
-        '<rect width="128" height="128" rx="14" fill="#0e1a16"/>' +
-        '<rect x="28" y="34" width="72" height="60" rx="10" fill="none" stroke="#29473d" stroke-width="4"/>' +
-        '<circle cx="64" cy="64" r="15" fill="none" stroke="#10b981" stroke-width="4"/>' +
-        '<circle cx="64" cy="64" r="5" fill="#f5a51f"/>' +
+        '<rect width="128" height="128" rx="14" fill="#ebf5f0"/>' +
+        '<rect x="28" y="34" width="72" height="60" rx="10" fill="none" stroke="#9cc7b6" stroke-width="4"/>' +
+        '<circle cx="64" cy="64" r="15" fill="none" stroke="#0c885a" stroke-width="4"/>' +
+        '<circle cx="64" cy="64" r="5" fill="#e0840b"/>' +
       '</svg>'
     );
 
@@ -1365,12 +1365,12 @@
 
     // Clean Merchant Camera Standby Canvas (Zero fake demo items)
     var grad = ctx.createRadialGradient(w * 0.5, h * 0.48, 24, w * 0.5, h * 0.5, w * 0.72);
-    grad.addColorStop(0, '#0f241c');
-    grad.addColorStop(1, '#060e0b');
+    grad.addColorStop(0, '#f7fbf9');
+    grad.addColorStop(1, '#e2f0e9');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.fillStyle = 'rgba(232, 245, 239, 0.88)';
+    ctx.fillStyle = 'rgba(18, 43, 36, 0.90)';
     ctx.font = '600 17px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
@@ -1378,7 +1378,7 @@
       w * 0.5,
       h * 0.5 - 6
     );
-    ctx.fillStyle = 'rgba(167, 198, 184, 0.78)';
+    ctx.fillStyle = 'rgba(71, 102, 93, 0.85)';
     ctx.font = '13px system-ui, -apple-system, sans-serif';
     ctx.fillText('將商品或條碼置於中央取景框即可自動比對建檔資料', w * 0.5, h * 0.5 + 20);
   }

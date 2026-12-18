@@ -1,40 +1,40 @@
 /* ==========================================================================
    VisionPOS Edge — Merchant Product Scan & Registration Design System
-   Obsidian Emerald & Warm Amber Craft Palette | Universal Android 5.0-15+ Ready
+   Light Jade Emerald & Warm Amber Craft Palette | Universal Android 5.0-15+ Ready
    ========================================================================== */
 
 :root {
-  --bg-canvas: hsl(162, 30%, 6%);
-  --bg-surface: hsl(162, 26%, 10%);
-  --bg-elevated: hsl(162, 23%, 14%);
-  --bg-interactive: hsl(162, 21%, 18%);
+  --bg-canvas: hsl(154, 28%, 96%);
+  --bg-surface: hsl(0, 0%, 100%);
+  --bg-elevated: hsl(154, 24%, 93%);
+  --bg-interactive: hsl(154, 24%, 89%);
 
-  --text-primary: hsl(152, 22%, 95%);
-  --text-secondary: hsl(156, 14%, 74%);
-  --text-muted: hsl(158, 12%, 54%);
+  --text-primary: hsl(164, 42%, 12%);
+  --text-secondary: hsl(162, 18%, 34%);
+  --text-muted: hsl(160, 14%, 44%);
 
-  --accent-primary: hsl(158, 76%, 44%);
-  --accent-primary-hover: hsl(158, 78%, 50%);
-  --accent-primary-soft: hsla(158, 76%, 44%, 0.16);
+  --accent-primary: hsl(158, 84%, 29%);
+  --accent-primary-hover: hsl(158, 86%, 24%);
+  --accent-primary-soft: hsla(158, 78%, 34%, 0.11);
 
-  --accent-amber: hsl(38, 92%, 54%);
-  --accent-amber-hover: hsl(38, 95%, 62%);
-  --accent-amber-soft: hsla(38, 92%, 54%, 0.16);
-  --accent-amber-border: hsla(38, 92%, 54%, 0.36);
+  --accent-amber: hsl(34, 92%, 40%);
+  --accent-amber-hover: hsl(32, 94%, 33%);
+  --accent-amber-soft: hsla(38, 92%, 50%, 0.13);
+  --accent-amber-border: hsla(36, 90%, 44%, 0.36);
 
-  --accent-danger: hsl(352, 82%, 58%);
-  --accent-danger-soft: hsla(352, 82%, 58%, 0.16);
+  --accent-danger: hsl(352, 78%, 48%);
+  --accent-danger-soft: hsla(352, 78%, 48%, 0.11);
 
   --accent-info: var(--accent-amber);
   --accent-info-soft: var(--accent-amber-soft);
 
-  --border-subtle: hsla(156, 26%, 76%, 0.12);
-  --border-strong: hsla(156, 30%, 74%, 0.24);
+  --border-subtle: hsla(162, 28%, 22%, 0.11);
+  --border-strong: hsla(162, 28%, 22%, 0.22);
 
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
-  --shadow-card: 0 10px 28px -8px rgba(0, 0, 0, 0.55);
+  --shadow-card: 0 8px 24px -8px hsla(162, 32%, 14%, 0.10), 0 1px 3px hsla(162, 32%, 14%, 0.05);
 
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', ui-monospace, monospace;
@@ -69,7 +69,7 @@ html, body {
   background-color: var(--bg-canvas);
   background-image:
     radial-gradient(ellipse 68% 42% at 14% 0%, hsla(158, 76%, 44%, 0.10), transparent 60%),
-    radial-gradient(ellipse 56% 36% at 88% 0%, hsla(38, 92%, 54%, 0.07), transparent 58%);
+    radial-gradient(ellipse 56% 36% at 88% 0%, hsla(38, 92%, 52%, 0.09), transparent 58%);
   background-attachment: fixed;
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -175,10 +175,10 @@ button:focus-visible,
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
-  background: #060e0b;
+  background: #eaf3ee;
   border-radius: var(--radius-lg);
   overflow: hidden;
-  border: 1px solid hsla(158, 76%, 44%, 0.28);
+  border: 1px solid hsla(158, 76%, 32%, 0.28);
   box-shadow: var(--shadow-card);
   user-select: none;
   contain: layout paint;
@@ -277,27 +277,33 @@ button:focus-visible,
   gap: 6px;
   padding: 6px 12px;
   border-radius: 99px;
-  background: rgba(8, 20, 15, 0.88);
-  border: 1px solid hsla(156, 30%, 74%, 0.22);
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--border-strong);
   color: var(--text-primary);
+  box-shadow: 0 4px 12px hsla(162, 36%, 12%, 0.14);
   font-size: 12px;
   font-weight: 700;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .hud-status-badge.state-active {
-  background: hsla(158, 76%, 44%, 0.26);
+  background: rgba(236, 253, 245, 0.94);
   border-color: var(--accent-primary);
+  color: hsl(158, 84%, 22%);
 }
 
 .hud-status-badge.state-standby {
-  background: hsla(38, 92%, 54%, 0.24);
+  background: rgba(255, 251, 235, 0.94);
   border-color: var(--accent-amber);
+  color: hsl(32, 92%, 30%);
 }
 
 .hud-status-badge.state-unregistered {
-  background: hsla(352, 82%, 58%, 0.26);
+  background: rgba(255, 241, 242, 0.94);
   border-color: var(--accent-danger);
+  color: hsl(352, 78%, 38%);
 }
 
 /* ROI Target Reticle (Optically centered 58% x 62% aligned 1:1 with getRoiRect; 4 corners strictly bound to dot color) */
@@ -309,7 +315,7 @@ button:focus-visible,
   width: 58%;
   height: 62%;
   margin: 0;
-  border: 1px dashed rgba(255, 255, 255, 0.22);
+  border: 1px dashed hsla(162, 36%, 24%, 0.28);
   border-radius: 12px;
 }
 
@@ -398,9 +404,9 @@ button:focus-visible,
   font-size: 14px;
   font-weight: 700;
   color: var(--text-secondary);
-  background: rgba(11, 24, 19, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   border: 1px solid var(--border-strong);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 6px 20px hsla(162, 32%, 14%, 0.14);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
@@ -416,37 +422,54 @@ button:focus-visible,
   transform: scale(0.97);
 }
 
-/* Apply 📸 拍照 (.btn-capture-pill) style to 掃描鍵, 庫存鍵, and 存檔鍵 */
-.merchant-tabs:not(.edit-mode) .merchant-tab,
+/* Apply frosted jade pill & jewel emerald active/save pill styles */
+.merchant-tabs:not(.edit-mode) .merchant-tab {
+  padding: 10px 22px;
+  background-color: rgba(255, 255, 255, 0.92);
+  background-image: linear-gradient(135deg, hsla(158, 78%, 36%, 0.13), hsla(38, 92%, 52%, 0.08));
+  border: 1.5px solid var(--accent-primary);
+  color: hsl(160, 72%, 20%);
+  letter-spacing: 0.03em;
+  box-shadow: 0 8px 22px hsla(162, 34%, 14%, 0.14);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: transform 0.12s ease, border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
+}
+
+.merchant-tabs:not(.edit-mode) .merchant-tab:hover {
+  background-image: linear-gradient(135deg, hsla(158, 78%, 36%, 0.22), hsla(38, 92%, 52%, 0.16));
+  border-color: var(--accent-amber);
+  color: hsl(160, 78%, 16%);
+  transform: scale(0.97);
+}
+
+.merchant-tabs:not(.edit-mode) .merchant-tab.active,
 .merchant-tabs.edit-mode #tab-btn-register {
   padding: 10px 22px;
-  background-color: rgba(8, 20, 15, 0.88);
-  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.28), hsla(38, 92%, 54%, 0.12));
-  border: 1px solid #1bb880;
-  border-color: var(--accent-primary);
-  color: var(--text-primary);
+  background-color: var(--accent-primary);
+  background-image: linear-gradient(135deg, hsl(158, 84%, 29%), hsl(158, 74%, 34%));
+  border: 1.5px solid var(--accent-primary);
+  color: #ffffff;
   letter-spacing: 0.03em;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 8px 22px hsla(158, 84%, 29%, 0.26);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   transition: transform 0.12s ease, border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.merchant-tabs:not(.edit-mode) .merchant-tab:hover,
-.merchant-tabs:not(.edit-mode) .merchant-tab:active,
-.merchant-tabs.edit-mode #tab-btn-register:hover,
-.merchant-tabs.edit-mode #tab-btn-register:active {
-  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.38), hsla(38, 92%, 54%, 0.20));
-  border-color: var(--accent-primary-hover);
-  color: var(--text-primary);
-  transform: scale(0.97);
+.merchant-tabs:not(.edit-mode) .merchant-tab.active {
+  border-color: var(--accent-amber);
+  box-shadow: 0 8px 22px hsla(158, 84%, 29%, 0.26), 0 0 0 2px hsla(38, 92%, 50%, 0.26);
+  color: #ffffff;
 }
 
-.merchant-tabs:not(.edit-mode) .merchant-tab.active {
-  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.38), hsla(38, 92%, 54%, 0.20));
+.merchant-tabs:not(.edit-mode) .merchant-tab.active:hover,
+.merchant-tabs.edit-mode #tab-btn-register:hover,
+.merchant-tabs.edit-mode #tab-btn-register:active {
+  background-image: linear-gradient(135deg, hsl(158, 86%, 24%), hsl(158, 76%, 30%));
   border-color: var(--accent-amber);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px hsla(38, 92%, 54%, 0.30);
-  color: var(--text-primary);
+  color: #ffffff;
+  transform: scale(0.97);
 }
 
 .tab-icon {
@@ -467,7 +490,7 @@ button:focus-visible,
 }
 
 .merchant-card {
-  border-color: hsla(158, 76%, 44%, 0.44);
+  border-color: hsla(158, 76%, 32%, 0.36);
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -482,7 +505,7 @@ button:focus-visible,
 .merchant-card.pressing {
   border-color: var(--accent-primary);
   transform: scale(0.985);
-  box-shadow: 0 0 0 2px hsla(158, 76%, 44%, 0.36), var(--shadow-card);
+  box-shadow: 0 0 0 2px hsla(158, 84%, 29%, 0.28), var(--shadow-card);
 }
 
 .inventory-cards-list {
@@ -512,7 +535,7 @@ button:focus-visible,
 .badge-emerald {
   background: var(--accent-primary-soft);
   color: var(--accent-primary);
-  border: 1px solid hsla(158, 76%, 44%, 0.34);
+  border: 1px solid hsla(158, 76%, 32%, 0.30);
 }
 
 .badge-amber {
@@ -547,7 +570,7 @@ button:focus-visible,
 
 .btn-primary {
   background: var(--accent-primary);
-  color: #04150e;
+  color: #ffffff;
 }
 
 .btn-primary:hover {
@@ -555,13 +578,13 @@ button:focus-visible,
 }
 
 .btn-secondary {
-  background: var(--bg-elevated);
+  background: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
 }
 
 .btn-secondary:hover {
-  background: var(--bg-interactive);
+  background: var(--accent-amber-soft);
   border-color: var(--accent-amber-border);
   color: var(--accent-amber-hover);
 }
@@ -658,7 +681,7 @@ button:focus-visible,
   position: fixed;
   inset: 0;
   z-index: 260;
-  background: rgba(4, 12, 9, 0.68);
+  background: rgba(12, 32, 24, 0.42);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   display: flex;
@@ -673,7 +696,7 @@ button:focus-visible,
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 18px 42px hsla(162, 36%, 12%, 0.22);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -706,7 +729,7 @@ button:focus-visible,
 
 .context-menu-item.danger:hover,
 .context-menu-item.danger:active {
-  background: hsla(352, 82%, 58%, 0.14);
+  background: var(--accent-danger-soft);
 }
 
 .delete-confirm-modal {
@@ -715,7 +738,7 @@ button:focus-visible,
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.68);
+  box-shadow: 0 18px 42px hsla(162, 36%, 12%, 0.22);
   padding: 20px 18px 16px;
   display: flex;
   flex-direction: column;
@@ -802,7 +825,7 @@ button:focus-visible,
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-sm);
   overflow: hidden;
-  background: #060e0b;
+  background: #eaf3ee;
   border: 1px solid var(--border-strong);
 }
 
@@ -849,7 +872,7 @@ button:focus-visible,
   width: 100%;
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
+  background: var(--bg-surface);
   border: 1.5px solid var(--border-strong);
   overflow: hidden;
   cursor: pointer;
@@ -876,7 +899,7 @@ button:focus-visible,
 
 .reg-photo-slot.focused {
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 2px hsla(158, 76%, 44%, 0.36);
+  box-shadow: 0 0 0 2px hsla(158, 84%, 29%, 0.28);
 }
 
 .reg-photo-slot.pressing {
@@ -945,7 +968,7 @@ button:focus-visible,
 
 .input-control {
   width: 100%;
-  background: var(--bg-canvas);
+  background: hsl(154, 25%, 98%);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
@@ -965,7 +988,7 @@ button:focus-visible,
   align-items: center;
   gap: 8px;
   width: 100%;
-  background: var(--bg-canvas);
+  background: hsl(154, 25%, 98%);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
@@ -994,7 +1017,7 @@ button:focus-visible,
 .input-inline-group.field-invalid,
 .input-inline-group.field-invalid:focus-within {
   border-color: var(--accent-danger);
-  box-shadow: 0 0 0 2px hsla(351, 82%, 58%, 0.28);
+  box-shadow: 0 0 0 2px hsla(352, 78%, 48%, 0.22);
 }
 
 .input-inline-group.field-invalid .form-label-inline {
@@ -1051,18 +1074,17 @@ button:focus-visible,
   gap: 6px;
   padding: 10px 22px;
   border-radius: 99px;
-  background-color: rgba(8, 20, 15, 0.88);
-  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.28), hsla(38, 92%, 54%, 0.14));
-  border: 1px solid #1bb880;
-  border-color: var(--accent-primary);
-  color: var(--text-primary);
+  background-color: var(--accent-primary);
+  background-image: linear-gradient(135deg, hsl(158, 84%, 29%), hsl(158, 74%, 34%));
+  border: 1.5px solid var(--accent-primary);
+  color: #ffffff;
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.03em;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 8px 22px hsla(158, 84%, 29%, 0.26);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  transition: transform 0.12s ease, border-color 0.14s ease, background-color 0.14s ease;
+  transition: transform 0.12s ease, border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 @media (max-width: 380px) {
@@ -1082,8 +1104,9 @@ button:focus-visible,
 
 .btn-capture-pill:hover,
 .btn-capture-pill:active {
-  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.38), hsla(38, 92%, 54%, 0.22));
+  background-image: linear-gradient(135deg, hsl(158, 86%, 24%), hsl(158, 76%, 30%));
   border-color: var(--accent-amber);
+  box-shadow: 0 8px 24px hsla(158, 84%, 29%, 0.30), 0 0 0 2px hsla(38, 92%, 50%, 0.24);
   transform: scale(0.97);
 }
 
@@ -1096,9 +1119,9 @@ button:focus-visible,
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-lg);
   overflow: hidden;
-  background: #060e0b;
+  background: #eaf3ee;
   border: 2px solid var(--accent-primary);
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.78);
+  box-shadow: 0 20px 52px hsla(162, 36%, 12%, 0.28);
 }
 
 @supports not (aspect-ratio: 1 / 1) {

@@ -383,22 +383,42 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(cssText.includes('.row-context-menu'));
     assert.ok(cssText.includes('.row-context-item'));
     assert.ok(cssText.includes('.ctx-active'));
-    assert.ok(cssText.includes('--accent: hsl(158, 76%, 44%)'));
-    assert.ok(cssText.includes('--amber: hsl(38, 92%, 54%)'));
+    assert.ok(cssText.includes('--bg-canvas: hsl(154, 28%, 96%)'));
+    assert.ok(cssText.includes('--bg-surface: hsl(0, 0%, 100%)'));
+    assert.ok(cssText.includes('--accent: hsl(158, 84%, 29%)'));
+    assert.ok(cssText.includes('--amber: hsl(34, 92%, 40%)'));
     assert.ok(cssText.includes('box-shadow: inset 0 -2px 0 var(--amber)'));
-    for (const legacyToken of ['hsl(216,', 'hsl(215,', 'hsla(214,', 'hsl(198,', '#0b0f14', '#0d1117', '#111827', 'rgba(10, 15, 23']) {
-      assert.equal(cssText.includes(legacyToken), false, `admin.css should not contain legacy color ${legacyToken}`);
+    for (const legacyToken of ['hsl(162, 30%', 'hsl(162, 26%', 'hsl(216,', 'hsl(215,', 'hsla(214,', 'hsl(198,', '#0b0f14', '#0d1117', '#111827', 'rgba(10, 15, 23', 'rgba(4, 12, 9']) {
+      assert.equal(cssText.includes(legacyToken), false, `admin.css should not contain dark/legacy color ${legacyToken}`);
     }
 
     const appCssRes = await fetch(`${baseUrl}/css/styles.css`);
     assert.equal(appCssRes.status, 200);
     const appCssText = await appCssRes.text();
-    assert.ok(appCssText.includes('--accent-primary: hsl(158, 76%, 44%)'));
-    assert.ok(appCssText.includes('--accent-amber: hsl(38, 92%, 54%)'));
+    assert.ok(appCssText.includes('--bg-canvas: hsl(154, 28%, 96%)'));
+    assert.ok(appCssText.includes('--bg-surface: hsl(0, 0%, 100%)'));
+    assert.ok(appCssText.includes('--accent-primary: hsl(158, 84%, 29%)'));
+    assert.ok(appCssText.includes('--accent-amber: hsl(34, 92%, 40%)'));
     assert.ok(appCssText.includes('--accent-info: var(--accent-amber)'));
-    for (const legacyToken of ['hsl(216,', 'hsl(215,', 'hsla(214,', 'hsl(198,', '#05070b', '#0b0f14', 'rgba(10, 15, 23', 'rgba(6, 9, 14']) {
-      assert.equal(appCssText.includes(legacyToken), false, `styles.css should not contain legacy color ${legacyToken}`);
+    for (const legacyToken of ['hsl(162, 30%', 'hsl(162, 26%', 'hsl(216,', 'hsl(215,', 'hsla(214,', 'hsl(198,', '#05070b', '#060e0b', '#0b0f14', 'rgba(10, 15, 23', 'rgba(6, 9, 14', 'rgba(8, 20, 15', 'rgba(4, 12, 9']) {
+      assert.equal(appCssText.includes(legacyToken), false, `styles.css should not contain dark/legacy color ${legacyToken}`);
     }
+
+    const adminPageRes = await fetch(`${baseUrl}/admin`);
+    assert.equal(adminPageRes.status, 200);
+    const adminPageHtml = await adminPageRes.text();
+    assert.ok(adminPageHtml.includes('<meta name="theme-color" content="#f2f8f5" />'));
+
+    const frontPageRes = await fetch(`${baseUrl}/`);
+    assert.equal(frontPageRes.status, 200);
+    const frontPageHtml = await frontPageRes.text();
+    assert.ok(frontPageHtml.includes('<meta name="theme-color" content="#f2f8f5" />'));
+
+    const manifestRes = await fetch(`${baseUrl}/manifest.json`);
+    assert.equal(manifestRes.status, 200);
+    const manifestJson = await manifestRes.json();
+    assert.equal(manifestJson.background_color, '#f2f8f5');
+    assert.equal(manifestJson.theme_color, '#0c885a');
     assert.ok(cssText.includes('-webkit-user-select: none;'));
     assert.ok(cssText.includes('user-select: none;'));
     assert.ok(cssText.includes('-webkit-touch-callout: none;'));
