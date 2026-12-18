@@ -314,7 +314,7 @@ function createHarness(options = {}) {
     'view-scan', 'view-register', 'view-form-modal', 'inventory-cards-list',
     'recognized-product-card', 'rec-img', 'rec-name', 'rec-price', 'rec-stock', 'rec-expiry', 'rec-cost',
     'floating-capture-dock', 'btn-jump-register',
-    'card-context-menu-backdrop', 'card-context-menu', 'btn-ctx-edit', 'btn-ctx-delete',
+    'card-context-menu-backdrop', 'card-context-menu', 'btn-ctx-edit', 'btn-ctx-delete', 'btn-ctx-cancel',
     'delete-confirm-backdrop', 'delete-confirm-modal', 'delete-confirm-text', 'delete-confirm-prod-name',
     'btn-cancel-delete', 'btn-confirm-delete',
     'reg-capture-bar', 'reg-camera-video', 'reg-photo-grid',
@@ -323,7 +323,7 @@ function createHarness(options = {}) {
     'btn-capture-frame', 'register-product-form', 'reg-id', 'reg-name', 'reg-price', 'reg-stock',
     'reg-expiry', 'reg-cost', 'reg-sku', 'reg-barcode', 'reg-category', 'reg-unit', 'reg-location',
     'reg-spec', 'btn-submit-reg', 'btn-reset-reg-form', 'btn-modal-delete',
-    'photo-preview-backdrop', 'photo-preview-img', 'toast-stack'
+    'photo-preview-backdrop', 'btn-close-photo-preview', 'photo-preview-img', 'toast-stack'
   ];
 
   for (const id of knownIds) {
@@ -1713,5 +1713,31 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     const listenerIdx = mainActivity.indexOf('webView.setOnLongClickListener(v -> true);');
     const longClickableIdx = mainActivity.indexOf('webView.setLongClickable(false);');
     assert.ok(listenerIdx > 0 && longClickableIdx > listenerIdx);
+
+    // Modals/popups must not dismiss on backdrop click and must close via explicit buttons
+    const ctxBackdrop = h.elements.get('card-context-menu-backdrop');
+    const delBackdrop = h.elements.get('delete-confirm-backdrop');
+    const previewBackdrop = h.elements.get('photo-preview-backdrop');
+    ctxBackdrop.classList.remove('hidden');
+    delBackdrop.classList.remove('hidden');
+    previewBackdrop.classList.remove('hidden');
+
+    ctxBackdrop.dispatchEvent({ type: 'click', target: ctxBackdrop });
+    delBackdrop.dispatchEvent({ type: 'click', target: delBackdrop });
+    previewBackdrop.dispatchEvent({ type: 'click', target: previewBackdrop });
+    await h.flushMicrotasks();
+
+    assert.equal(ctxBackdrop.classList.contains('hidden'), false);
+    assert.equal(delBackdrop.classList.contains('hidden'), false);
+    assert.equal(previewBackdrop.classList.contains('hidden'), false);
+
+    h.elements.get('btn-ctx-cancel').dispatchEvent({ type: 'click' });
+    h.elements.get('btn-cancel-delete').dispatchEvent({ type: 'click' });
+    h.elements.get('btn-close-photo-preview').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+
+    assert.equal(ctxBackdrop.classList.contains('hidden'), true);
+    assert.equal(delBackdrop.classList.contains('hidden'), true);
+    assert.equal(previewBackdrop.classList.contains('hidden'), true);
   });
 });

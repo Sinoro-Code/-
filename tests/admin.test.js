@@ -413,6 +413,16 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(frontPageRes.status, 200);
     const frontPageHtml = await frontPageRes.text();
     assert.ok(frontPageHtml.includes('<meta name="theme-color" content="#f2f8f5" />'));
+    assert.ok(frontPageHtml.includes('id="btn-ctx-cancel"'));
+    assert.ok(frontPageHtml.includes('id="btn-close-photo-preview"'));
+
+    for (const modalBackdropId of ['product-drawer-backdrop', 'lightbox-modal', 'action-modal', 'pin-gate-modal']) {
+      assert.equal(
+        jsText.includes(`$('${modalBackdropId}').addEventListener('click'`),
+        false,
+        `admin.js must not dismiss ${modalBackdropId} on backdrop click`
+      );
+    }
 
     const manifestRes = await fetch(`${baseUrl}/manifest.json`);
     assert.equal(manifestRes.status, 200);

@@ -186,11 +186,12 @@
     </section>
   </main>
 
-  <!-- Product Card Long-Press 0.5s Context Menu (長按商品卡 0.5 秒叫出功能表：由上至下分別為 編輯、刪除) -->
+  <!-- Product Card Long-Press 0.5s Context Menu (長按商品卡 0.5 秒叫出功能表：由上至下分別為 編輯、刪除、取消) -->
   <div id="card-context-menu-backdrop" class="context-menu-backdrop hidden" role="presentation">
     <div id="card-context-menu" class="card-context-menu" role="menu" aria-label="商品卡功能表">
       <button type="button" class="context-menu-item" id="btn-ctx-edit" role="menuitem">編輯</button>
       <button type="button" class="context-menu-item danger" id="btn-ctx-delete" role="menuitem">刪除</button>
+      <button type="button" class="context-menu-item cancel" id="btn-ctx-cancel" role="menuitem">取消</button>
     </div>
   </div>
 
@@ -207,9 +208,10 @@
     </div>
   </div>
 
-  <!-- Enlarged Square Photo Preview Modal (點選九宮格相片時聚焦並放大預覽) -->
+  <!-- Enlarged Square Photo Preview Modal (點選九宮格相片時聚焦並放大預覽，點擊右上角按鈕關閉) -->
   <div id="photo-preview-backdrop" class="context-menu-backdrop hidden" role="dialog" aria-modal="true" aria-label="相片放大預覽">
     <div class="photo-preview-box">
+      <button type="button" class="photo-preview-close" id="btn-close-photo-preview" aria-label="關閉預覽">&times;</button>
       <img id="photo-preview-img" class="photo-preview-img" src="" alt="相片放大預覽" />
     </div>
   </div>

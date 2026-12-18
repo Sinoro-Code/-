@@ -112,7 +112,7 @@
       'recognized-product-card', 'rec-img',
       'rec-name', 'rec-price', 'rec-stock', 'rec-expiry', 'rec-cost',
       'floating-capture-dock', 'btn-jump-register',
-      'card-context-menu-backdrop', 'card-context-menu', 'btn-ctx-edit', 'btn-ctx-delete',
+      'card-context-menu-backdrop', 'card-context-menu', 'btn-ctx-edit', 'btn-ctx-delete', 'btn-ctx-cancel',
       'delete-confirm-backdrop', 'delete-confirm-modal', 'delete-confirm-text', 'delete-confirm-prod-name',
       'btn-cancel-delete', 'btn-confirm-delete',
       'reg-capture-bar', 'reg-camera-video', 'reg-photo-grid',
@@ -123,7 +123,7 @@
       'reg-expiry', 'reg-cost',
       'reg-sku', 'reg-barcode', 'reg-category', 'reg-unit', 'reg-location',
       'reg-spec', 'btn-submit-reg', 'btn-reset-reg-form', 'btn-modal-delete',
-      'photo-preview-backdrop',
+      'photo-preview-backdrop', 'btn-close-photo-preview',
       'photo-preview-img',
       'toast-stack'
     ];
@@ -3600,11 +3600,9 @@
         }
       });
     }
-    if (el['card-context-menu-backdrop']) {
-      el['card-context-menu-backdrop'].addEventListener('click', function (ev) {
-        if (!ev || !ev.target || ev.target === el['card-context-menu-backdrop']) {
-          closeCardContextMenu();
-        }
+    if (el['btn-ctx-cancel']) {
+      el['btn-ctx-cancel'].addEventListener('click', function () {
+        closeCardContextMenu();
       });
     }
 
@@ -3647,13 +3645,6 @@
         }
       });
     }
-    if (el['delete-confirm-backdrop']) {
-      el['delete-confirm-backdrop'].addEventListener('click', function (ev) {
-        if (!ev || !ev.target || ev.target === el['delete-confirm-backdrop']) {
-          closeDeleteConfirmModal();
-        }
-      });
-    }
 
     if (el['btn-modal-delete']) {
       el['btn-modal-delete'].addEventListener('click', function () {
@@ -3684,8 +3675,8 @@
       }
     }
 
-    if (el['photo-preview-backdrop']) {
-      el['photo-preview-backdrop'].addEventListener('click', function () {
+    if (el['btn-close-photo-preview']) {
+      el['btn-close-photo-preview'].addEventListener('click', function () {
         closePhotoPreviewModal();
       });
     }

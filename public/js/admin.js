@@ -1181,9 +1181,6 @@
 
     // Drawer
     $('btn-drawer-cancel').addEventListener('click', function () { closeDrawer(); });
-    $('product-drawer-backdrop').addEventListener('click', function (e) {
-      if (e.target === this) closeDrawer();
-    });
     $('drawer-product-form').addEventListener('submit', function (e) {
       e.preventDefault();
       saveDrawerProduct();
@@ -1698,9 +1695,6 @@
     });
 
     $('btn-close-lightbox').addEventListener('click', closeLightbox);
-    $('lightbox-modal').addEventListener('click', function (e) {
-      if (e.target === this) closeLightbox();
-    });
 
     // Global Keyboard Shortcuts ('/' focus search, 'Escape' close overlays)
     document.addEventListener('keydown', function (e) {

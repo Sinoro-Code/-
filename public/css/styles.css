@@ -732,6 +732,10 @@ button:focus-visible,
   background: var(--accent-danger-soft);
 }
 
+.context-menu-item.cancel {
+  color: var(--text-secondary);
+}
+
 .delete-confirm-modal {
   width: 100%;
   max-width: 300px;
@@ -1142,5 +1146,30 @@ button:focus-visible,
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+.photo-preview-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 22px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px hsla(162, 36%, 12%, 0.18);
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.photo-preview-close:hover {
+  border-color: var(--accent-amber-border);
+  color: var(--accent-amber-hover);
 }
 
