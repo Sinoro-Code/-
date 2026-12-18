@@ -97,20 +97,32 @@
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
-          <input type="search" id="search-input" class="control-input search-input" placeholder="輸入 品名/價格/成本 搜尋" autocomplete="off" />
+          <input type="search" id="search-input" class="search-input" placeholder="輸入 品名/價格/成本 搜尋" autocomplete="off" />
           <button type="button" class="btn-clear-search hidden" id="btn-clear-search" aria-label="清除搜尋">&times;</button>
-        </div>
-
-        <div class="toolbar-selects">
-          <select id="filter-category" class="control-select" aria-label="依類別篩選">
-            <option value="all">全部類別</option>
-          </select>
-          <select id="filter-status" class="control-select" aria-label="依狀態篩選">
-            <option value="all">全部狀態</option>
-            <option value="low_stock">低庫預警</option>
-            <option value="out_of_stock">無庫預警</option>
-            <option value="expiring">效期預警</option>
-          </select>
+          <span class="search-inline-divider" aria-hidden="true"></span>
+          <div class="search-inline-selects">
+            <button type="button" id="btn-category-trigger" class="search-filter-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="category-dropdown-menu" aria-label="依類別篩選">
+              <span id="category-trigger-label" class="search-filter-label">全部類別</span>
+              <svg class="th-sort-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <select id="filter-category" class="hidden" aria-hidden="true" tabindex="-1">
+              <option value="all">全部類別</option>
+            </select>
+            <button type="button" id="btn-status-trigger" class="search-filter-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="status-dropdown-menu" aria-label="依狀態篩選">
+              <span id="status-trigger-label" class="search-filter-label">全部狀態</span>
+              <svg class="th-sort-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <select id="filter-status" class="hidden" aria-hidden="true" tabindex="-1">
+              <option value="all">全部狀態</option>
+              <option value="low_stock">低庫預警</option>
+              <option value="out_of_stock">無庫預警</option>
+              <option value="expiring">效期預警</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -556,6 +568,18 @@
     <button type="button" class="sort-menu-item" data-sort-value="price_desc" role="option" aria-selected="false"><span>售價由高到低</span></button>
     <button type="button" class="sort-menu-item" data-sort-value="price_asc" role="option" aria-selected="false"><span>售價由低到高</span></button>
     <button type="button" class="sort-menu-item" data-sort-value="expiry_asc" role="option" aria-selected="false"><span>效期由近到遠</span></button>
+  </div>
+
+  <!-- Search Box Custom Filter Dropdown Menus -->
+  <div id="category-dropdown-menu" class="sort-dropdown-menu filter-dropdown-menu hidden" role="listbox" aria-label="依類別篩選選單">
+    <button type="button" class="sort-menu-item active" data-category-value="all" role="option" aria-selected="true"><span>全部類別</span></button>
+  </div>
+
+  <div id="status-dropdown-menu" class="sort-dropdown-menu filter-dropdown-menu hidden" role="listbox" aria-label="依狀態篩選選單">
+    <button type="button" class="sort-menu-item active" data-status-value="all" role="option" aria-selected="true"><span>全部狀態</span></button>
+    <button type="button" class="sort-menu-item" data-status-value="low_stock" role="option" aria-selected="false"><span>低庫預警</span></button>
+    <button type="button" class="sort-menu-item" data-status-value="out_of_stock" role="option" aria-selected="false"><span>無庫預警</span></button>
+    <button type="button" class="sort-menu-item" data-status-value="expiring" role="option" aria-selected="false"><span>效期預警</span></button>
   </div>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>

@@ -429,10 +429,7 @@ input, textarea, [contenteditable="true"] {
 /* Toolbar */
 .toolbar-card {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -442,15 +439,27 @@ input, textarea, [contenteditable="true"] {
 
 .search-wrap {
   position: relative;
-  flex: 1 1 280px;
-  min-width: 220px;
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 3px 6px 3px 10px;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.search-wrap:focus-within {
+  border-color: var(--accent);
+  background: #ffffff;
+  box-shadow: 0 0 0 2px hsla(158, 84%, 29%, 0.14);
 }
 
 .search-icon {
-  position: absolute;
-  left: 11px;
-  top: 50%;
-  transform: translateY(-50%);
+  flex-shrink: 0;
   color: var(--text-muted);
   pointer-events: none;
 }
@@ -479,15 +488,29 @@ input, textarea, [contenteditable="true"] {
 }
 
 .search-input {
-  padding-left: 34px;
-  padding-right: 30px;
+  flex: 1 1 120px;
+  min-width: 0;
+  width: 100%;
+  background: transparent;
+  color: var(--text-primary);
+  border: 0;
+  padding: 4px 2px;
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .btn-clear-search {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
+  flex-shrink: 0;
   width: 20px;
   height: 20px;
   border-radius: 50%;
@@ -496,22 +519,89 @@ input, textarea, [contenteditable="true"] {
   color: var(--text-secondary);
   cursor: pointer;
   line-height: 1;
-}
-
-.toolbar-selects {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.toolbar-selects .control-select {
-  width: auto;
-  min-width: 126px;
+.btn-clear-search:hover {
+  background: hsla(158, 78%, 34%, 0.12);
+  color: var(--accent);
 }
 
-.toolbar-selects .control-select.compact {
-  min-width: 98px;
+.search-inline-divider {
+  flex-shrink: 0;
+  width: 1px;
+  height: 18px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+}
+
+.search-inline-selects {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.search-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 4px 7px 4px 9px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  background-color: transparent;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.search-filter-trigger:hover {
+  background-color: hsla(158, 78%, 34%, 0.09);
+  border-color: var(--amber-border);
+  color: var(--text-primary);
+}
+
+.search-filter-trigger.has-filter {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.search-filter-trigger[aria-expanded="true"],
+.search-filter-trigger:focus-visible {
+  outline: none;
+  background-color: hsla(0, 0%, 100%, 0.92);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  box-shadow: 0 0 0 2px hsla(158, 84%, 29%, 0.14);
+}
+
+.search-filter-trigger[aria-expanded="true"] .th-sort-chevron {
+  transform: rotate(180deg);
+  color: var(--amber);
+}
+
+.search-filter-label {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-dropdown-menu {
+  max-height: 280px;
+  overflow-y: auto;
 }
 
 /* Table Shell */
@@ -1450,11 +1540,19 @@ input, textarea, [contenteditable="true"] {
   .status-cluster {
     display: none;
   }
-  .toolbar-selects {
-    width: 100%;
+  .toolbar-card {
+    padding: 8px 10px;
   }
-  .toolbar-selects .control-select {
-    flex: 1 1 120px;
+  .search-wrap {
+    gap: 4px;
+    padding: 3px 4px 3px 8px;
+  }
+  .search-filter-trigger {
+    font-size: 12px;
+    padding: 3px 5px 3px 6px;
+  }
+  .search-filter-label {
+    max-width: 84px;
   }
   .form-grid-2,
   .drive-status-grid,

@@ -124,9 +124,18 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(html.includes('效期最近優先'), false);
     assert.equal(html.includes('limit-select'), false);
     assert.equal(html.includes('btn-refresh-list'), false);
-    const toolbarSelectsBlock = html.slice(html.indexOf('<div class="toolbar-selects">'), html.indexOf('<div class="table-shell">'));
+    assert.equal(html.includes('toolbar-selects'), false);
+    const searchWrapBlock = html.slice(html.indexOf('<div class="search-wrap">'), html.indexOf('<div class="table-shell">'));
     const theadBlock = html.slice(html.indexOf('<thead>'), html.indexOf('</thead>'));
-    assert.equal(toolbarSelectsBlock.includes('id="sort-select"'), false);
+    assert.ok(searchWrapBlock.includes('id="search-input"'));
+    assert.ok(searchWrapBlock.includes('class="search-inline-selects"'));
+    assert.ok(searchWrapBlock.includes('id="btn-category-trigger"'));
+    assert.ok(searchWrapBlock.includes('id="filter-category"'));
+    assert.ok(searchWrapBlock.includes('id="btn-status-trigger"'));
+    assert.ok(searchWrapBlock.includes('id="filter-status"'));
+    assert.ok(searchWrapBlock.indexOf('id="search-input"') < searchWrapBlock.indexOf('class="search-inline-selects"'));
+    assert.ok(searchWrapBlock.indexOf('id="btn-category-trigger"') < searchWrapBlock.indexOf('id="btn-status-trigger"'));
+    assert.equal(searchWrapBlock.includes('id="sort-select"'), false);
     assert.ok(theadBlock.includes('class="th-expiry-sort"'));
     assert.ok(theadBlock.includes('<span>效期</span>'));
     assert.ok(theadBlock.includes('id="btn-sort-trigger"'));
@@ -134,6 +143,8 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(theadBlock.includes('id="sort-select"'));
     assert.ok(theadBlock.indexOf('<span>效期</span>') < theadBlock.indexOf('id="btn-sort-trigger"'));
     assert.ok(html.includes('id="sort-dropdown-menu"'));
+    assert.ok(html.includes('id="category-dropdown-menu"'));
+    assert.ok(html.includes('id="status-dropdown-menu"'));
     assert.equal(html.includes('sort-check'), false);
     assert.ok(html.indexOf('data-sort-value="name_asc"') < html.indexOf('data-sort-value="cost_desc"'));
     assert.ok(html.indexOf('data-sort-value="cost_desc"') < html.indexOf('data-sort-value="cost_asc"'));
@@ -295,6 +306,12 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('function closeSortDropdown('));
     assert.ok(jsText.includes('function syncSortDropdownUI('));
     assert.ok(jsText.includes("$('sort-dropdown-menu').addEventListener('click'"));
+    assert.ok(jsText.includes('function openCategoryDropdown('));
+    assert.ok(jsText.includes('function openStatusDropdown('));
+    assert.ok(jsText.includes('function syncCategoryDropdownUI('));
+    assert.ok(jsText.includes('function syncStatusDropdownUI('));
+    assert.ok(jsText.includes("$('category-dropdown-menu').addEventListener('click'"));
+    assert.ok(jsText.includes("$('status-dropdown-menu').addEventListener('click'"));
     assert.equal(jsText.includes("c.name) +\n          ' ('"), false);
     assert.equal(jsText.includes('kpi-total-units'), false);
     assert.equal(jsText.includes('kpi-total-profit'), false);
@@ -357,6 +374,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(cssText.includes('.col-photo'));
     assert.ok(cssText.includes('.col-product'));
     assert.ok(cssText.includes('.th-expiry-sort'));
+    assert.ok(cssText.includes('.search-inline-selects'));
+    assert.ok(cssText.includes('.search-filter-trigger'));
+    assert.ok(cssText.includes('.search-wrap:focus-within'));
+    assert.ok(cssText.includes('.filter-dropdown-menu'));
+    assert.equal(cssText.includes('.toolbar-selects'), false);
     assert.ok(cssText.includes('.th-sort-trigger'));
     assert.ok(cssText.includes('.th-sort-chevron'));
     assert.ok(cssText.includes('.sort-dropdown-menu'));
@@ -1898,5 +1920,208 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(cardAll.classList.contains('active'), true);
     assert.equal(cardExpiry.classList.contains('active'), false);
     assert.equal(refreshCount, 10);
+  });
+
+  it('populates search-box category & status dropdown menus and updates active filters on selection', async () => {
+    const vm = require('node:vm');
+    const jsRes = await fetch(`${baseUrl}/js/admin.js`);
+    assert.equal(jsRes.status, 200);
+    const jsText = await jsRes.text();
+
+    const catStart = jsText.indexOf('function renderCategoryOptions(');
+    const catEnd = jsText.indexOf('function renderSummary(');
+    const helperStart = jsText.indexOf('function positionDropdownMenu(');
+    const helperEnd = jsText.indexOf('function setupTableDelegation()');
+    const bindStart = jsText.indexOf("if ($('btn-category-trigger')) {");
+    const bindEnd = jsText.indexOf('// Generic Action Modal & Lightbox');
+    assert.ok(catStart > 0 && catEnd > catStart);
+    assert.ok(helperStart > 0 && helperEnd > helperStart);
+    assert.ok(bindStart > 0 && bindEnd > bindStart);
+
+    const makeMockEl = (initialClasses = [], extras = {}) => {
+      const classes = new Set(initialClasses);
+      const attrs = new Map();
+      const listeners = new Map();
+      return Object.assign(
+        {
+          style: {},
+          textContent: '',
+          value: '',
+          classList: {
+            add: (...c) => c.forEach((x) => classes.add(x)),
+            remove: (...c) => c.forEach((x) => classes.delete(x)),
+            toggle(cls, force) {
+              if (force === undefined) {
+                if (classes.has(cls)) classes.delete(cls);
+                else classes.add(cls);
+              } else if (force) {
+                classes.add(cls);
+              } else {
+                classes.delete(cls);
+              }
+              return classes.has(cls);
+            },
+            contains: (c) => classes.has(c)
+          },
+          getAttribute(k) {
+            return attrs.has(k) ? attrs.get(k) : null;
+          },
+          setAttribute(k, v) {
+            attrs.set(k, String(v));
+          },
+          addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, []);
+            listeners.get(type).push(fn);
+          },
+          trigger(type, ev = {}) {
+            for (const fn of listeners.get(type) || []) fn(ev);
+          },
+          getBoundingClientRect() {
+            return { top: 80, bottom: 110, left: 200, right: 320 };
+          }
+        },
+        extras
+      );
+    };
+
+    const makeOptionBtn = (attrName, val, label) => {
+      const btn = makeMockEl(val === 'all' ? ['sort-menu-item', 'active'] : ['sort-menu-item'], {
+        closest(sel) {
+          return sel === `.sort-menu-item[${attrName}]` ? btn : null;
+        },
+        querySelector(sel) {
+          return sel === 'span' ? { textContent: label } : null;
+        }
+      });
+      btn.setAttribute(attrName, val);
+      return btn;
+    };
+
+    let catOptionBtns = [makeOptionBtn('data-category-value', 'all', '全部類別')];
+    let catMenuHtml = '';
+    const catMenu = makeMockEl(['sort-dropdown-menu', 'filter-dropdown-menu', 'hidden'], {
+      offsetWidth: 112,
+      offsetHeight: 160,
+      querySelectorAll(sel) {
+        return sel === '.sort-menu-item[data-category-value]' ? catOptionBtns : [];
+      }
+    });
+    Object.defineProperty(catMenu, 'innerHTML', {
+      get: () => catMenuHtml,
+      set: (val) => {
+        catMenuHtml = String(val);
+        catOptionBtns = [];
+        const re = /data-category-value="([^"]+)"[^>]*><span>([^<]+)<\/span>/g;
+        let match;
+        while ((match = re.exec(catMenuHtml)) !== null) {
+          catOptionBtns.push(makeOptionBtn('data-category-value', match[1], match[2]));
+        }
+      }
+    });
+
+    const statusOptionBtns = [
+      makeOptionBtn('data-status-value', 'all', '全部狀態'),
+      makeOptionBtn('data-status-value', 'low_stock', '低庫預警'),
+      makeOptionBtn('data-status-value', 'out_of_stock', '無庫預警'),
+      makeOptionBtn('data-status-value', 'expiring', '效期預警')
+    ];
+    const statusMenu = makeMockEl(['sort-dropdown-menu', 'filter-dropdown-menu', 'hidden'], {
+      offsetWidth: 112,
+      offsetHeight: 150,
+      querySelectorAll(sel) {
+        return sel === '.sort-menu-item[data-status-value]' ? statusOptionBtns : [];
+      }
+    });
+
+    const filterCategory = makeMockEl([], { value: 'all', innerHTML: '' });
+    const filterStatus = makeMockEl([], { value: 'all' });
+    const catTrigger = makeMockEl(['search-filter-trigger']);
+    const catLabel = makeMockEl([], { textContent: '全部類別' });
+    const statusTrigger = makeMockEl(['search-filter-trigger']);
+    const statusLabel = makeMockEl([], { textContent: '全部狀態' });
+    const sortTrigger = makeMockEl(['th-sort-trigger']);
+    const sortMenu = makeMockEl(['sort-dropdown-menu', 'hidden']);
+    const sortLabel = makeMockEl([], { textContent: '品名排序' });
+    const sortSelect = makeMockEl([], { value: 'name_asc' });
+    const searchInput = makeMockEl([], { value: '拿鐵' });
+
+    const elements = new Map([
+      ['filter-category', filterCategory],
+      ['category-dropdown-menu', catMenu],
+      ['btn-category-trigger', catTrigger],
+      ['category-trigger-label', catLabel],
+      ['filter-status', filterStatus],
+      ['status-dropdown-menu', statusMenu],
+      ['btn-status-trigger', statusTrigger],
+      ['status-trigger-label', statusLabel],
+      ['btn-sort-trigger', sortTrigger],
+      ['sort-dropdown-menu', sortMenu],
+      ['sort-trigger-label', sortLabel],
+      ['sort-select', sortSelect],
+      ['search-input', searchInput]
+    ]);
+
+    let syncKpiCalls = 0;
+    let refreshCalls = 0;
+    const sandbox = {
+      state: { category: 'all', filter: 'all', sort: 'name_asc', q: '', page: 2, categoriesSignature: '' },
+      searchDebounceTimer: null,
+      clearTimeout,
+      escapeHtml: (s) => String(s == null ? '' : s),
+      $: (id) => elements.get(id) || null,
+      document: { documentElement: { clientWidth: 1024, clientHeight: 768 } },
+      window: { innerWidth: 1024, innerHeight: 768 },
+      closeRowContextMenu: () => {},
+      closeSlotContextMenu: () => {},
+      syncKpiActiveCards: () => {
+        syncKpiCalls += 1;
+      },
+      refreshInventoryNow: () => {
+        refreshCalls += 1;
+      }
+    };
+
+    const snippet = [
+      jsText.slice(catStart, catEnd),
+      jsText.slice(helperStart, helperEnd),
+      jsText.slice(bindStart, bindEnd)
+    ].join('\n');
+
+    vm.createContext(sandbox);
+    vm.runInContext(snippet, sandbox, { filename: 'admin-search-filters.js' });
+
+    // 1. Dynamic category sync populates #category-dropdown-menu and preserves default state
+    sandbox.renderCategoryOptions([{ name: '咖啡飲品' }, { name: '烘焙甜點' }]);
+    assert.equal(catOptionBtns.length, 3);
+    assert.ok(filterCategory.innerHTML.includes('咖啡飲品'));
+    assert.equal(catLabel.textContent, '全部類別');
+    assert.equal(catTrigger.classList.contains('has-filter'), false);
+
+    // 2. Clicking category trigger opens #category-dropdown-menu; selecting 咖啡飲品 updates filter
+    catTrigger.trigger('click');
+    assert.equal(catMenu.classList.contains('hidden'), false);
+    assert.equal(catTrigger.getAttribute('aria-expanded'), 'true');
+    catMenu.trigger('click', { target: catOptionBtns[1] });
+    assert.equal(sandbox.state.category, '咖啡飲品');
+    assert.equal(sandbox.state.q, '拿鐵');
+    assert.equal(sandbox.state.page, 1);
+    assert.equal(filterCategory.value, '咖啡飲品');
+    assert.equal(catLabel.textContent, '咖啡飲品');
+    assert.equal(catTrigger.classList.contains('has-filter'), true);
+    assert.equal(catMenu.classList.contains('hidden'), true);
+    assert.equal(refreshCalls, 1);
+
+    // 3. Clicking status trigger opens #status-dropdown-menu; selecting 低庫預警 updates state & KPI sync
+    statusTrigger.trigger('click');
+    assert.equal(statusMenu.classList.contains('hidden'), false);
+    assert.equal(statusTrigger.getAttribute('aria-expanded'), 'true');
+    statusMenu.trigger('click', { target: statusOptionBtns[1] });
+    assert.equal(sandbox.state.filter, 'low_stock');
+    assert.equal(filterStatus.value, 'low_stock');
+    assert.equal(statusLabel.textContent, '低庫預警');
+    assert.equal(statusTrigger.classList.contains('has-filter'), true);
+    assert.equal(statusMenu.classList.contains('hidden'), true);
+    assert.equal(syncKpiCalls, 1);
+    assert.equal(refreshCalls, 2);
   });
 });
