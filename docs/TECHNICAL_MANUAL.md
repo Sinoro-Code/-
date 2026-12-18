@@ -59,7 +59,7 @@ flowchart TD
 | [lib/csv-utils.js](../lib/csv-utils.js) | 246 | RFC 4180 CSV 狀態機解析、中英雙語標題對應、UTF-8 BOM 輸出與試算表公式注入中和 |
 | [lib/gdrive-sync.js](../lib/gdrive-sync.js) | 549 | `GDriveSync` Service Account RS256 JWT / OAuth2 驗證、`gzip` 備份上傳／下載與背景排程自動同步 |
 | [public/admin.html](../public/admin.html) | 557 | 網頁資料管理後台語意化介面結構（庫存總表、匯出入與雲端、效能與裝置、十宮格詳情抽屜） |
-| [public/css/admin.css](../public/css/admin.css) | 1,357 | 零外部資產深曜石＋翡翠綠設計系統、等寬數字對齊（`tabular-nums`）與 RWD 響應式斷點 |
+| [public/css/admin.css](../public/css/admin.css) | 1,370+ | 零外部資產翡翠綠為主、琥珀色為輔視覺設計系統（前後台一致配色）、等寬數字對齊（`tabular-nums`）與 RWD 響應式斷點 |
 | [public/js/admin.js](../public/js/admin.js) | 1,500+ | 事件委派表格、防抖即時搜尋、`ETag 304` 快取追蹤、詳情抽屜編輯、Canvas 相片雙尺寸壓縮與輕量 SSE 同步 |
 | [public/index.html](../public/index.html) | 220 | 前台掃描與拍照建檔雙功能極簡介面 |
 | [public/js/app.js](../public/js/app.js) | 4,221 | 前台控制器、相機管理、`IndexedDB v2` 儲存、Outbox 佇列與 `BroadcastChannel`/SSE 跨頁同步 |
@@ -355,6 +355,8 @@ cd ~/- && git pull && systemctl --user restart jiku-server
 - **Android 通用包裝（[MainActivity.java](../android/src/com/visionpos/edge/MainActivity.java) / [AndroidManifest.xml](../android/AndroidManifest.xml)）**：
   - 支援 Android 5.0 (API 21) 至 Android 15/16+（`targetSdkVersion="34"`），透過虛擬來源 `https://visionpos.local/index.html?v=390` 本地掛載打包網頁，使 WebRTC 相機、手電筒補光與 IndexedDB 100% 離線運作，並於 WebView 停用原生 `setOnLongClickListener(v -> true)` 與 `setLongClickable(false)`，避免長按彈出文字選取浮動工具列或右鍵系統選單。
   - [build-apk.sh](../build-apk.sh) 會自動下載輕量 Android Build-Tools 34 與 Platform 34，使用 `aapt2`、`javac --release 11`、`d8`、`zipalign` 及 `apksigner`（同時啟用 **v1 + v2 + v3** 三重簽章）產出 `即庫系統.apk`。
+- **全系統一致視覺規範（翡翠綠為主、琥珀色為輔）**：
+  - 全系統（前台 APP、`/admin` 網頁後台、單檔 `即庫系統.html`、`manifest.json`/`icon.svg` 及 Android APK 啟動圖示與 WebView 殼層）統一採用 `#0A1411`／`hsl(162, 30%, 6%)` 深墨綠夜幕畫布為底，以**翡翠綠（Emerald `hsl(158, 76%, 44%)`）**作為主要結構、焦點外框與庫銷總值視覺重心，搭配**琥珀色（Amber `hsl(38, 92%, 54%)`）**作為分頁指示、成本／價格高亮、即時同步節點與低庫／效期預警輔助色，並保留危險警示紅（`hsl(352, 82%, 58%)`）專責零庫存、已過期、刪除確認與 PIN 驗證錯誤提示。
 
 ### 8.2 本地驗證與 GitHub Actions 自動發布
 

@@ -383,6 +383,22 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(cssText.includes('.row-context-menu'));
     assert.ok(cssText.includes('.row-context-item'));
     assert.ok(cssText.includes('.ctx-active'));
+    assert.ok(cssText.includes('--accent: hsl(158, 76%, 44%)'));
+    assert.ok(cssText.includes('--amber: hsl(38, 92%, 54%)'));
+    assert.ok(cssText.includes('box-shadow: inset 0 -2px 0 var(--amber)'));
+    for (const legacyToken of ['hsl(216,', 'hsl(215,', 'hsla(214,', 'hsl(198,', '#0b0f14', '#0d1117', '#111827', 'rgba(10, 15, 23']) {
+      assert.equal(cssText.includes(legacyToken), false, `admin.css should not contain legacy color ${legacyToken}`);
+    }
+
+    const appCssRes = await fetch(`${baseUrl}/css/styles.css`);
+    assert.equal(appCssRes.status, 200);
+    const appCssText = await appCssRes.text();
+    assert.ok(appCssText.includes('--accent-primary: hsl(158, 76%, 44%)'));
+    assert.ok(appCssText.includes('--accent-amber: hsl(38, 92%, 54%)'));
+    assert.ok(appCssText.includes('--accent-info: var(--accent-amber)'));
+    for (const legacyToken of ['hsl(216,', 'hsl(215,', 'hsla(214,', 'hsl(198,', '#05070b', '#0b0f14', 'rgba(10, 15, 23', 'rgba(6, 9, 14']) {
+      assert.equal(appCssText.includes(legacyToken), false, `styles.css should not contain legacy color ${legacyToken}`);
+    }
     assert.ok(cssText.includes('-webkit-user-select: none;'));
     assert.ok(cssText.includes('user-select: none;'));
     assert.ok(cssText.includes('-webkit-touch-callout: none;'));

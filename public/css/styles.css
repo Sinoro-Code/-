@@ -1,33 +1,35 @@
 /* ==========================================================================
    VisionPOS Edge — Merchant Product Scan & Registration Design System
-   Pure Vanilla CSS | Zero Top Header Clutter | Universal Android 5.0-15+ Ready
+   Obsidian Emerald & Warm Amber Craft Palette | Universal Android 5.0-15+ Ready
    ========================================================================== */
 
 :root {
-  --bg-canvas: hsl(215, 28%, 7%);
-  --bg-surface: hsl(215, 24%, 11%);
-  --bg-elevated: hsl(215, 22%, 15%);
-  --bg-interactive: hsl(215, 20%, 20%);
+  --bg-canvas: hsl(162, 30%, 6%);
+  --bg-surface: hsl(162, 26%, 10%);
+  --bg-elevated: hsl(162, 23%, 14%);
+  --bg-interactive: hsl(162, 21%, 18%);
 
-  --text-primary: hsl(210, 25%, 96%);
-  --text-secondary: hsl(214, 15%, 74%);
-  --text-muted: hsl(215, 14%, 54%);
+  --text-primary: hsl(152, 22%, 95%);
+  --text-secondary: hsl(156, 14%, 74%);
+  --text-muted: hsl(158, 12%, 54%);
 
-  --accent-primary: hsl(158, 78%, 42%);
-  --accent-primary-hover: hsl(158, 78%, 48%);
-  --accent-primary-soft: hsla(158, 78%, 42%, 0.16);
+  --accent-primary: hsl(158, 76%, 44%);
+  --accent-primary-hover: hsl(158, 78%, 50%);
+  --accent-primary-soft: hsla(158, 76%, 44%, 0.16);
 
   --accent-amber: hsl(38, 92%, 54%);
+  --accent-amber-hover: hsl(38, 95%, 62%);
   --accent-amber-soft: hsla(38, 92%, 54%, 0.16);
+  --accent-amber-border: hsla(38, 92%, 54%, 0.36);
 
   --accent-danger: hsl(352, 82%, 58%);
   --accent-danger-soft: hsla(352, 82%, 58%, 0.16);
 
-  --accent-info: hsl(198, 88%, 52%);
-  --accent-info-soft: hsla(198, 88%, 52%, 0.16);
+  --accent-info: var(--accent-amber);
+  --accent-info-soft: var(--accent-amber-soft);
 
-  --border-subtle: hsla(214, 20%, 82%, 0.10);
-  --border-strong: hsla(214, 20%, 82%, 0.18);
+  --border-subtle: hsla(156, 26%, 76%, 0.12);
+  --border-strong: hsla(156, 30%, 74%, 0.24);
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -65,6 +67,10 @@ html, body {
   min-height: 100vh;
   min-height: 100dvh;
   background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(ellipse 68% 42% at 14% 0%, hsla(158, 76%, 44%, 0.10), transparent 60%),
+    radial-gradient(ellipse 56% 36% at 88% 0%, hsla(38, 92%, 54%, 0.07), transparent 58%);
+  background-attachment: fixed;
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -169,10 +175,10 @@ button:focus-visible,
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
-  background: #05070b;
+  background: #060e0b;
   border-radius: var(--radius-lg);
   overflow: hidden;
-  border: 1px solid var(--border-strong);
+  border: 1px solid hsla(158, 76%, 44%, 0.28);
   box-shadow: var(--shadow-card);
   user-select: none;
   contain: layout paint;
@@ -271,8 +277,8 @@ button:focus-visible,
   gap: 6px;
   padding: 6px 12px;
   border-radius: 99px;
-  background: rgba(10, 15, 23, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(8, 20, 15, 0.88);
+  border: 1px solid hsla(156, 30%, 74%, 0.22);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 700;
@@ -280,7 +286,7 @@ button:focus-visible,
 }
 
 .hud-status-badge.state-active {
-  background: hsla(158, 78%, 42%, 0.26);
+  background: hsla(158, 76%, 44%, 0.26);
   border-color: var(--accent-primary);
 }
 
@@ -392,7 +398,7 @@ button:focus-visible,
   font-size: 14px;
   font-weight: 700;
   color: var(--text-secondary);
-  background: rgba(15, 22, 33, 0.90);
+  background: rgba(11, 24, 19, 0.92);
   border: 1px solid var(--border-strong);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(8px);
@@ -402,7 +408,8 @@ button:focus-visible,
 
 .merchant-tab:hover {
   background: var(--bg-elevated);
-  color: var(--text-primary);
+  border-color: var(--accent-amber-border);
+  color: var(--accent-amber-hover);
 }
 
 .merchant-tab:active {
@@ -413,31 +420,32 @@ button:focus-visible,
 .merchant-tabs:not(.edit-mode) .merchant-tab,
 .merchant-tabs.edit-mode #tab-btn-register {
   padding: 10px 22px;
-  background-color: rgba(10, 15, 23, 0.86);
-  background-image: linear-gradient(0deg, hsla(158, 78%, 42%, 0.26), hsla(158, 78%, 42%, 0.26));
-  border: 1px solid #17bf82;
+  background-color: rgba(8, 20, 15, 0.88);
+  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.28), hsla(38, 92%, 54%, 0.12));
+  border: 1px solid #1bb880;
   border-color: var(--accent-primary);
   color: var(--text-primary);
   letter-spacing: 0.03em;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  transition: transform 0.12s ease, border-color 0.14s ease, background-color 0.14s ease;
+  transition: transform 0.12s ease, border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .merchant-tabs:not(.edit-mode) .merchant-tab:hover,
 .merchant-tabs:not(.edit-mode) .merchant-tab:active,
 .merchant-tabs.edit-mode #tab-btn-register:hover,
 .merchant-tabs.edit-mode #tab-btn-register:active {
-  background-image: linear-gradient(0deg, hsla(158, 78%, 42%, 0.38), hsla(158, 78%, 42%, 0.38));
+  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.38), hsla(38, 92%, 54%, 0.20));
   border-color: var(--accent-primary-hover);
   color: var(--text-primary);
   transform: scale(0.97);
 }
 
 .merchant-tabs:not(.edit-mode) .merchant-tab.active {
-  background-image: linear-gradient(0deg, hsla(158, 78%, 42%, 0.38), hsla(158, 78%, 42%, 0.38));
-  border-color: var(--accent-primary-hover);
+  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.38), hsla(38, 92%, 54%, 0.20));
+  border-color: var(--accent-amber);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px hsla(38, 92%, 54%, 0.30);
   color: var(--text-primary);
 }
 
@@ -459,7 +467,7 @@ button:focus-visible,
 }
 
 .merchant-card {
-  border-color: hsla(158, 78%, 42%, 0.42);
+  border-color: hsla(158, 76%, 44%, 0.44);
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -474,7 +482,7 @@ button:focus-visible,
 .merchant-card.pressing {
   border-color: var(--accent-primary);
   transform: scale(0.985);
-  box-shadow: 0 0 0 2px hsla(158, 78%, 42%, 0.35), var(--shadow-card);
+  box-shadow: 0 0 0 2px hsla(158, 76%, 44%, 0.36), var(--shadow-card);
 }
 
 .inventory-cards-list {
@@ -488,7 +496,7 @@ button:focus-visible,
 }
 
 .inventory-item-card:hover {
-  border-color: var(--accent-primary);
+  border-color: var(--accent-amber-border);
 }
 
 /* Badges & Buttons */
@@ -504,19 +512,19 @@ button:focus-visible,
 .badge-emerald {
   background: var(--accent-primary-soft);
   color: var(--accent-primary);
-  border: 1px solid hsla(158, 78%, 42%, 0.32);
+  border: 1px solid hsla(158, 76%, 44%, 0.34);
 }
 
 .badge-amber {
   background: var(--accent-amber-soft);
   color: var(--accent-amber);
-  border: 1px solid hsla(38, 92%, 54%, 0.35);
+  border: 1px solid var(--accent-amber-border);
 }
 
 .badge-info {
   background: var(--accent-info-soft);
   color: var(--accent-info);
-  border: 1px solid hsla(198, 88%, 52%, 0.32);
+  border: 1px solid var(--accent-amber-border);
 }
 
 .btn {
@@ -554,6 +562,8 @@ button:focus-visible,
 
 .btn-secondary:hover {
   background: var(--bg-interactive);
+  border-color: var(--accent-amber-border);
+  color: var(--accent-amber-hover);
 }
 
 .btn-danger {
@@ -635,7 +645,7 @@ button:focus-visible,
 }
 
 .product-card-val.price-val {
-  color: var(--accent-primary);
+  color: var(--accent-amber);
   font-family: var(--font-mono);
   font-size: 15px;
   font-weight: 800;
@@ -648,7 +658,7 @@ button:focus-visible,
   position: fixed;
   inset: 0;
   z-index: 260;
-  background: rgba(6, 9, 14, 0.62);
+  background: rgba(4, 12, 9, 0.68);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   display: flex;
@@ -792,7 +802,7 @@ button:focus-visible,
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-sm);
   overflow: hidden;
-  background: #05070b;
+  background: #060e0b;
   border: 1px solid var(--border-strong);
 }
 
@@ -860,9 +870,13 @@ button:focus-visible,
   }
 }
 
+.reg-photo-slot:hover {
+  border-color: var(--accent-amber-border);
+}
+
 .reg-photo-slot.focused {
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 2px hsla(158, 78%, 42%, 0.35);
+  box-shadow: 0 0 0 2px hsla(158, 76%, 44%, 0.36);
 }
 
 .reg-photo-slot.pressing {
@@ -1037,9 +1051,9 @@ button:focus-visible,
   gap: 6px;
   padding: 10px 22px;
   border-radius: 99px;
-  background-color: rgba(10, 15, 23, 0.86);
-  background-image: linear-gradient(0deg, hsla(158, 78%, 42%, 0.26), hsla(158, 78%, 42%, 0.26));
-  border: 1px solid #17bf82;
+  background-color: rgba(8, 20, 15, 0.88);
+  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.28), hsla(38, 92%, 54%, 0.14));
+  border: 1px solid #1bb880;
   border-color: var(--accent-primary);
   color: var(--text-primary);
   font-size: 14px;
@@ -1068,8 +1082,8 @@ button:focus-visible,
 
 .btn-capture-pill:hover,
 .btn-capture-pill:active {
-  background-image: linear-gradient(0deg, hsla(158, 78%, 42%, 0.38), hsla(158, 78%, 42%, 0.38));
-  border-color: var(--accent-primary-hover);
+  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.38), hsla(38, 92%, 54%, 0.22));
+  border-color: var(--accent-amber);
   transform: scale(0.97);
 }
 
@@ -1082,7 +1096,7 @@ button:focus-visible,
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-lg);
   overflow: hidden;
-  background: #05070b;
+  background: #060e0b;
   border: 2px solid var(--accent-primary);
   box-shadow: 0 20px 56px rgba(0, 0, 0, 0.78);
 }

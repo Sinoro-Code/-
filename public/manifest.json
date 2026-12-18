@@ -4,7 +4,7 @@
   "description": "面向店家端：即時光學與條碼掃描查詢商品資訊、相機拍照極速建檔系統",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b0f14",
+  "background_color": "#0a1411",
   "theme_color": "#10b981",
   "orientation": "any",
   "icons": [

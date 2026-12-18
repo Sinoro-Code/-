@@ -28,9 +28,10 @@
     'data:image/svg+xml;utf8,' +
     encodeURIComponent(
       '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">' +
-        '<rect width="128" height="128" rx="14" fill="#111827"/>' +
-        '<rect x="28" y="34" width="72" height="60" rx="10" fill="none" stroke="#334155" stroke-width="4"/>' +
+        '<rect width="128" height="128" rx="14" fill="#0e1a16"/>' +
+        '<rect x="28" y="34" width="72" height="60" rx="10" fill="none" stroke="#29473d" stroke-width="4"/>' +
         '<circle cx="64" cy="64" r="15" fill="none" stroke="#10b981" stroke-width="4"/>' +
+        '<circle cx="64" cy="64" r="5" fill="#f5a51f"/>' +
       '</svg>'
     );
 
@@ -1364,12 +1365,12 @@
 
     // Clean Merchant Camera Standby Canvas (Zero fake demo items)
     var grad = ctx.createRadialGradient(w * 0.5, h * 0.48, 24, w * 0.5, h * 0.5, w * 0.72);
-    grad.addColorStop(0, '#131c2b');
-    grad.addColorStop(1, '#070b11');
+    grad.addColorStop(0, '#0f241c');
+    grad.addColorStop(1, '#060e0b');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+    ctx.fillStyle = 'rgba(232, 245, 239, 0.88)';
     ctx.font = '600 17px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(
@@ -1377,7 +1378,7 @@
       w * 0.5,
       h * 0.5 - 6
     );
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.75)';
+    ctx.fillStyle = 'rgba(167, 198, 184, 0.78)';
     ctx.font = '13px system-ui, -apple-system, sans-serif';
     ctx.fillText('將商品或條碼置於中央取景框即可自動比對建檔資料', w * 0.5, h * 0.5 + 20);
   }

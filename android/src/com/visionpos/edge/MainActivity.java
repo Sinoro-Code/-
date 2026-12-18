@@ -102,17 +102,17 @@ public class MainActivity extends Activity {
         Window window = getWindow();
         if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setStatusBarColor(Color.parseColor("#0B0F14"));
-            window.setNavigationBarColor(Color.parseColor("#0B0F14"));
+            window.setStatusBarColor(Color.parseColor("#0A1411"));
+            window.setNavigationBarColor(Color.parseColor("#0A1411"));
         }
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#0B0F14"));
+        root.setBackgroundColor(Color.parseColor("#0A1411"));
         // Respect status bar, punch-hole/notch cutouts, and gesture navigation bar across Android 5-15+
         root.setFitsSystemWindows(true);
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#0B0F14"));
+        webView.setBackgroundColor(Color.parseColor("#0A1411"));
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
         webView.setOnLongClickListener(v -> true);

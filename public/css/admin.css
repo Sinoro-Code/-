@@ -1,35 +1,41 @@
 /* ==========================================================================
    即庫系統 · Web Data Admin Console Design System
-   Zero external assets | Obsidian & Emerald Craft Palette | Tabular Numerals
+   Zero external assets | Obsidian Emerald & Warm Amber Craft Palette | Tabular Numerals
    ========================================================================== */
 
 :root {
-  --bg-canvas: hsl(216, 28%, 7%);
-  --bg-surface: hsl(216, 24%, 11%);
-  --bg-elevated: hsl(216, 22%, 15%);
-  --bg-hover: hsl(216, 21%, 18%);
-  --bg-input: hsl(216, 26%, 9%);
+  --bg-canvas: hsl(162, 30%, 6%);
+  --bg-surface: hsl(162, 26%, 10%);
+  --bg-elevated: hsl(162, 23%, 14%);
+  --bg-hover: hsl(162, 21%, 18%);
+  --bg-input: hsl(162, 28%, 8%);
 
-  --text-primary: hsl(210, 25%, 96%);
-  --text-secondary: hsl(214, 15%, 74%);
-  --text-muted: hsl(215, 13%, 54%);
+  --text-primary: hsl(152, 22%, 95%);
+  --text-secondary: hsl(156, 14%, 74%);
+  --text-muted: hsl(158, 12%, 54%);
 
-  --accent: hsl(158, 76%, 42%);
-  --accent-hover: hsl(158, 76%, 48%);
-  --accent-soft: hsla(158, 76%, 42%, 0.14);
+  --accent: hsl(158, 76%, 44%);
+  --accent-hover: hsl(158, 78%, 50%);
+  --accent-soft: hsla(158, 76%, 44%, 0.16);
+  --accent-border: hsla(158, 76%, 44%, 0.34);
 
-  --warn: hsl(38, 92%, 54%);
-  --warn-soft: hsla(38, 92%, 54%, 0.14);
+  --amber: hsl(38, 92%, 54%);
+  --amber-hover: hsl(38, 95%, 62%);
+  --amber-soft: hsla(38, 92%, 54%, 0.16);
+  --amber-border: hsla(38, 92%, 54%, 0.34);
+
+  --warn: var(--amber);
+  --warn-soft: var(--amber-soft);
 
   --danger: hsl(352, 82%, 58%);
   --danger-hover: hsl(352, 82%, 64%);
-  --danger-soft: hsla(352, 82%, 58%, 0.14);
+  --danger-soft: hsla(352, 82%, 58%, 0.16);
 
-  --info: hsl(198, 88%, 52%);
-  --info-soft: hsla(198, 88%, 52%, 0.14);
+  --info: var(--amber);
+  --info-soft: var(--amber-soft);
 
-  --border-subtle: hsla(214, 20%, 82%, 0.10);
-  --border-strong: hsla(214, 20%, 82%, 0.20);
+  --border-subtle: hsla(156, 26%, 76%, 0.12);
+  --border-strong: hsla(156, 30%, 74%, 0.24);
 
   --radius-sm: 6px;
   --radius-md: 10px;
@@ -57,7 +63,11 @@
 
 html, body {
   min-height: 100%;
-  background: var(--bg-canvas);
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(ellipse 68% 42% at 14% 0%, hsla(158, 76%, 44%, 0.10), transparent 60%),
+    radial-gradient(ellipse 56% 36% at 88% 0%, hsla(38, 92%, 54%, 0.07), transparent 58%);
+  background-attachment: fixed;
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -97,11 +107,11 @@ input, textarea, [contenteditable="true"] {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: hsla(214, 20%, 80%, 0.16);
+  background: hsla(156, 30%, 72%, 0.18);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: hsla(214, 20%, 80%, 0.28);
+  background: hsla(38, 92%, 54%, 0.42);
 }
 
 /* Sticky Command Topbar */
@@ -114,9 +124,9 @@ input, textarea, [contenteditable="true"] {
   justify-content: space-between;
   gap: 16px;
   padding: 10px 20px;
-  background: hsla(216, 24%, 11%, 0.92);
+  background: hsla(162, 26%, 10%, 0.90);
   backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid hsla(158, 76%, 44%, 0.20);
 }
 
 .topbar-brand {
@@ -130,12 +140,12 @@ input, textarea, [contenteditable="true"] {
   width: 34px;
   height: 34px;
   border-radius: var(--radius-md);
-  background: var(--accent-soft);
+  background: linear-gradient(135deg, hsla(158, 76%, 44%, 0.22), hsla(38, 92%, 54%, 0.16));
   color: var(--accent);
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  border: 1px solid hsla(158, 76%, 42%, 0.26);
+  border: 1px solid var(--accent-border);
 }
 
 .brand-title-group {
@@ -179,13 +189,13 @@ input, textarea, [contenteditable="true"] {
 
 .nav-tab:hover {
   color: var(--text-primary);
-  background: hsla(214, 20%, 82%, 0.06);
+  background: hsla(158, 76%, 44%, 0.08);
 }
 
 .nav-tab.active {
   background: var(--bg-elevated);
   color: var(--text-primary);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: inset 0 -2px 0 var(--amber), 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
 .nav-tab.active svg {
@@ -267,10 +277,11 @@ input, textarea, [contenteditable="true"] {
 
 .btn-primary {
   background: var(--accent);
-  color: #062218;
+  color: #041b12;
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
+  box-shadow: 0 4px 14px hsla(158, 76%, 44%, 0.28);
 }
 
 .btn-secondary {
@@ -280,7 +291,8 @@ input, textarea, [contenteditable="true"] {
 }
 .btn-secondary:hover:not(:disabled) {
   background: var(--bg-hover);
-  border-color: var(--border-strong);
+  border-color: var(--amber-border);
+  color: var(--amber-hover);
 }
 
 .btn-ghost {
@@ -289,8 +301,9 @@ input, textarea, [contenteditable="true"] {
   border-color: transparent;
 }
 .btn-ghost:hover:not(:disabled) {
-  color: var(--text-primary);
-  background: hsla(214, 20%, 82%, 0.07);
+  color: var(--amber-hover);
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
 }
 
 .btn-danger {
@@ -321,8 +334,9 @@ input, textarea, [contenteditable="true"] {
   cursor: pointer;
 }
 .btn-icon:hover {
-  color: var(--text-primary);
+  color: var(--amber-hover);
   background: var(--bg-hover);
+  border-color: var(--amber-border);
 }
 
 .btn-row {
@@ -371,12 +385,12 @@ input, textarea, [contenteditable="true"] {
 
 .kpi-card:hover {
   background: var(--bg-elevated);
-  border-color: var(--border-strong);
+  border-color: var(--amber-border);
 }
 
 .kpi-card.active {
   background: var(--bg-elevated);
-  border-color: var(--border-strong);
+  border-color: var(--accent-border);
   box-shadow: inset 0 2px 0 var(--accent);
 }
 
@@ -386,6 +400,14 @@ input, textarea, [contenteditable="true"] {
 
 .kpi-card.danger .kpi-val {
   color: var(--danger);
+}
+
+#kpi-card-value .kpi-val {
+  color: var(--accent-hover);
+}
+
+#kpi-card-cost .kpi-val {
+  color: hsl(40, 90%, 64%);
 }
 
 .kpi-label {
@@ -508,13 +530,13 @@ input, textarea, [contenteditable="true"] {
 }
 
 .inventory-table thead th {
-  background: var(--bg-elevated);
+  background: linear-gradient(180deg, var(--bg-elevated), hsl(162, 24%, 12%));
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--accent-border);
   white-space: nowrap;
 }
 
@@ -529,7 +551,7 @@ input, textarea, [contenteditable="true"] {
 }
 
 .inventory-table tbody tr:hover {
-  background: hsla(214, 20%, 82%, 0.03);
+  background: hsla(158, 76%, 44%, 0.05);
 }
 
 .inventory-table tbody tr.ctx-active {
@@ -651,7 +673,7 @@ input, textarea, [contenteditable="true"] {
 .badge.info {
   background: var(--info-soft);
   color: var(--info);
-  border-color: hsla(198, 88%, 52%, 0.25);
+  border-color: var(--amber-border);
 }
 
 /* Pagination */
@@ -886,7 +908,7 @@ input, textarea, [contenteditable="true"] {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(4, 7, 12, 0.78);
+  background: rgba(4, 12, 9, 0.80);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
@@ -1096,7 +1118,7 @@ input, textarea, [contenteditable="true"] {
 
 .edit-pill-btn.cancel {
   color: var(--text-secondary);
-  background: rgba(15, 22, 33, 0.90);
+  background: rgba(11, 24, 19, 0.92);
   border: 1px solid var(--border-strong);
 }
 
@@ -1107,15 +1129,15 @@ input, textarea, [contenteditable="true"] {
 
 .edit-pill-btn.save {
   padding: 10px 22px;
-  background-color: rgba(10, 15, 23, 0.86);
-  background-image: linear-gradient(0deg, hsla(158, 76%, 42%, 0.26), hsla(158, 76%, 42%, 0.26));
+  background-color: rgba(8, 20, 15, 0.88);
+  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.28), hsla(38, 92%, 54%, 0.14));
   border: 1px solid var(--accent);
   color: var(--text-primary);
 }
 
 .edit-pill-btn.save:hover,
 .edit-pill-btn.save:active {
-  background-image: linear-gradient(0deg, hsla(158, 76%, 42%, 0.38), hsla(158, 76%, 42%, 0.38));
+  background-image: linear-gradient(135deg, hsla(158, 76%, 44%, 0.38), hsla(38, 92%, 54%, 0.22));
   border-color: var(--accent-hover);
   color: var(--text-primary);
   transform: scale(0.97);
@@ -1175,7 +1197,7 @@ input, textarea, [contenteditable="true"] {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(4, 7, 12, 0.78);
+  background: rgba(4, 12, 9, 0.80);
   backdrop-filter: blur(6px);
   display: grid;
   place-items: center;
