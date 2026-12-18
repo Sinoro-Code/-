@@ -1732,11 +1732,16 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     assert.ok(stylesCss.includes('-webkit-user-drag: none;'));
     assert.ok(stylesCss.includes('input, textarea, [contenteditable="true"]'));
     assert.ok(stylesCss.includes('user-select: text;'));
+    assert.ok(stylesCss.includes('scrollbar-width: none;'));
+    assert.ok(stylesCss.includes('-ms-overflow-style: none;'));
+    assert.ok(stylesCss.includes('::-webkit-scrollbar,\n*::-webkit-scrollbar {\n  display: none;\n  width: 0;\n  height: 0;\n}'));
 
     const mainActivity = fs.readFileSync(
       path.join(__dirname, '..', 'android', 'src', 'com', 'visionpos', 'edge', 'MainActivity.java'),
       'utf8'
     );
+    assert.ok(mainActivity.includes('webView.setVerticalScrollBarEnabled(false);'));
+    assert.ok(mainActivity.includes('webView.setHorizontalScrollBarEnabled(false);'));
     const listenerIdx = mainActivity.indexOf('webView.setOnLongClickListener(v -> true);');
     const longClickableIdx = mainActivity.indexOf('webView.setLongClickable(false);');
     assert.ok(listenerIdx > 0 && longClickableIdx > listenerIdx);

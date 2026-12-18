@@ -443,6 +443,12 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(cssText.includes('.sort-check'), false);
     assert.equal(cssText.includes('.prod-cell'), false);
     assert.equal(cssText.includes('.prod-info'), false);
+    assert.ok(cssText.includes('scrollbar-width: none;'));
+    assert.ok(cssText.includes('-ms-overflow-style: none;'));
+    assert.ok(cssText.includes('::-webkit-scrollbar,\n*::-webkit-scrollbar {\n  display: none;\n  width: 0;\n  height: 0;\n}'));
+    assert.equal(cssText.includes('::-webkit-scrollbar-thumb'), false);
+    assert.ok(cssText.includes('overflow-y: auto;'));
+    assert.ok(cssText.includes('overflow-x: auto;'));
     assert.ok(cssText.includes('.edit-panel'));
     assert.ok(cssText.includes('.reg-capture-bar'));
     assert.ok(cssText.includes('.reg-photo-grid'));

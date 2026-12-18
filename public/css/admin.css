@@ -59,6 +59,8 @@
   user-select: none;
   -webkit-touch-callout: none;
   -webkit-user-drag: none;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 html, body {
@@ -73,6 +75,8 @@ html, body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 input, textarea, [contenteditable="true"] {
@@ -98,20 +102,12 @@ input, textarea, [contenteditable="true"] {
   max-width: 240px;
 }
 
-/* Scrollbar styling */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: hsla(162, 28%, 28%, 0.22);
-  border-radius: 999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: hsla(36, 90%, 44%, 0.55);
+/* Hide scrollbars globally while preserving scrolling */
+::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* Sticky Command Topbar */

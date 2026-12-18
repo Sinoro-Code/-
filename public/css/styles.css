@@ -56,6 +56,7 @@
   -ms-overflow-style: none;
 }
 
+::-webkit-scrollbar,
 *::-webkit-scrollbar {
   display: none;
   width: 0;
@@ -77,6 +78,8 @@ html, body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   touch-action: pan-y;
   touch-action: pan-y pinch-zoom;
 }
