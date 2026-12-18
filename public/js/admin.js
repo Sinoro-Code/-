@@ -126,19 +126,10 @@
   // --------------------------------------------------------------------------
   // PIN Auth Flow
   // --------------------------------------------------------------------------
-  function showPinGate(msg) {
+  function showPinGate() {
     var modal = $('pin-gate-modal');
     if (!modal) return;
     modal.classList.remove('hidden');
-    var errEl = $('pin-error-msg');
-    if (errEl) {
-      if (msg) {
-        errEl.textContent = msg;
-        errEl.classList.remove('hidden');
-      } else {
-        errEl.classList.add('hidden');
-      }
-    }
     var inp = $('pin-input');
     if (inp) {
       inp.value = '';
@@ -1609,9 +1600,8 @@
     // PIN Login / Logout
     $('pin-login-form').addEventListener('submit', async function (e) {
       e.preventDefault();
-      var pin = $('pin-input').value;
-      var errEl = $('pin-error-msg');
-      errEl.classList.add('hidden');
+      var pinInp = $('pin-input');
+      var pin = pinInp ? pinInp.value : '';
       try {
         var res = await fetch('/api/admin/auth/login', {
           method: 'POST',
@@ -1621,8 +1611,11 @@
         });
         var data = await res.json();
         if (!res.ok || !data.ok) {
-          errEl.textContent = data.error || 'PIN 碼錯誤';
-          errEl.classList.remove('hidden');
+          showToast(data.error || 'PIN 碼錯誤', true);
+          if (pinInp) {
+            pinInp.value = '';
+            pinInp.focus();
+          }
           return;
         }
         hidePinGate();
@@ -1633,8 +1626,7 @@
         loadSummaryAndProducts();
         showToast('已解鎖進入管理後台');
       } catch (err) {
-        errEl.textContent = err.message || '連線失敗';
-        errEl.classList.remove('hidden');
+        showToast(err.message || '連線失敗', true);
       }
     });
 
@@ -1642,7 +1634,7 @@
       await fetch('/api/admin/auth/logout', { method: 'POST', credentials: 'same-origin' });
       state.auth.authenticated = false;
       this.classList.add('hidden');
-      showPinGate('已鎖定登出，請重新輸入 PIN 碼');
+      showPinGate();
     });
 
     // Row Right-Click Context Menu
