@@ -176,6 +176,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.indexOf('kpi-card-all') < html.indexOf('kpi-card-cost'));
     assert.ok(html.indexOf('kpi-card-cost') < html.indexOf('kpi-card-value'));
     assert.ok(html.includes('id="row-context-menu"'));
+    assert.ok(html.includes('id="action-modal-actions"'));
     assert.ok(html.includes('id="btn-row-ctx-edit"'));
     assert.ok(html.includes('id="btn-row-ctx-delete"'));
     assert.ok(html.includes('<span>編輯</span>'));
@@ -367,10 +368,18 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(jsText.includes('PIN 碼錯誤'), false);
     assert.ok(jsText.includes("pinInp.classList.add('pin-invalid')"));
     assert.ok(jsText.includes("classList.remove('pin-invalid')"));
+    assert.equal(jsText.includes('確定要永久刪除「'), false);
+    assert.ok(jsText.includes('modal-title-danger'));
+    assert.ok(jsText.includes('modal-title-centered'));
 
     const cssRes = await fetch(`${baseUrl}/css/admin.css`);
     assert.equal(cssRes.status, 200);
     const cssText = await cssRes.text();
+    assert.ok(cssText.includes('.btn-row.between'));
+    assert.ok(cssText.includes('.modal-card h2.modal-title-centered'));
+    assert.ok(cssText.includes('.modal-title-danger'));
+    const dangerTitleRule = cssText.slice(cssText.indexOf('\n.modal-title-danger {'), cssText.indexOf('\n.modal-desc {'));
+    assert.ok(dangerTitleRule.includes('color: var(--danger);'));
     assert.ok(cssText.includes('.col-photo'));
     assert.ok(cssText.includes('.col-product'));
     assert.ok(cssText.includes('.th-expiry-sort'));
@@ -2123,5 +2132,103 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(statusMenu.classList.contains('hidden'), true);
     assert.equal(syncKpiCalls, 1);
     assert.equal(refreshCalls, 2);
+  });
+
+  it('renders centered red product name title, hides description, and aligns 取消/刪除 left-right in confirmDeleteProduct modal', async () => {
+    const vm = require('node:vm');
+    const jsRes = await fetch(`${baseUrl}/js/admin.js`);
+    assert.equal(jsRes.status, 200);
+    const jsText = await jsRes.text();
+
+    const start = jsText.indexOf('function openActionModal(');
+    const end = jsText.indexOf('function openLightbox(');
+    assert.ok(start > 0 && end > start);
+
+    const makeEl = (initialClasses = [], extras = {}) => {
+      const classes = new Set(initialClasses);
+      return Object.assign(
+        {
+          textContent: '',
+          innerHTML: '',
+          className: '',
+          value: '',
+          type: 'text',
+          placeholder: '',
+          classList: {
+            add: (...c) => c.forEach((x) => classes.add(x)),
+            remove: (...c) => c.forEach((x) => classes.delete(x)),
+            toggle(cls, force) {
+              if (force === undefined) {
+                if (classes.has(cls)) classes.delete(cls);
+                else classes.add(cls);
+              } else if (force) {
+                classes.add(cls);
+              } else {
+                classes.delete(cls);
+              }
+              return classes.has(cls);
+            },
+            contains: (c) => classes.has(c)
+          }
+        },
+        extras
+      );
+    };
+
+    const titleEl = makeEl();
+    const descEl = makeEl(['modal-desc']);
+    const actionsEl = makeEl(['btn-row', 'end']);
+    const confirmBtn = makeEl();
+    const inputWrap = makeEl(['field-group', 'hidden']);
+    const inputLabel = makeEl();
+    const inputEl = makeEl();
+    const modalBackdrop = makeEl(['modal-backdrop', 'hidden']);
+
+    const elements = new Map([
+      ['action-modal-title', titleEl],
+      ['action-modal-desc', descEl],
+      ['action-modal-actions', actionsEl],
+      ['btn-action-confirm', confirmBtn],
+      ['action-modal-input-wrap', inputWrap],
+      ['action-modal-input-label', inputLabel],
+      ['action-modal-input', inputEl],
+      ['action-modal', modalBackdrop]
+    ]);
+
+    const sandbox = {
+      activeActionCallback: null,
+      $: (id) => elements.get(id) || null,
+      escapeHtml: (s) =>
+        String(s == null ? '' : s)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;'),
+      setTimeout
+    };
+
+    vm.createContext(sandbox);
+    vm.runInContext(jsText.slice(start, end), sandbox, { filename: 'admin-delete-modal.js' });
+
+    sandbox.confirmDeleteProduct({ id: 'p1', name: '精品拿鐵 <測試>' });
+    assert.equal(titleEl.innerHTML, '確定刪除 <span class="modal-title-danger">精品拿鐵 &lt;測試&gt;</span> ？');
+    assert.equal(titleEl.classList.contains('modal-title-centered'), true);
+    assert.equal(descEl.textContent, '');
+    assert.equal(descEl.classList.contains('hidden'), true);
+    assert.equal(actionsEl.classList.contains('between'), true);
+    assert.equal(actionsEl.classList.contains('end'), false);
+    assert.equal(confirmBtn.textContent, '刪除');
+    assert.equal(confirmBtn.className, 'btn btn-sm btn-danger');
+    assert.equal(modalBackdrop.classList.contains('hidden'), false);
+
+    // Subsequent standard openActionModal restores plain title, description, and right-aligned buttons
+    sandbox.openActionModal({ title: '一般確認', desc: '詳細說明', confirmLabel: '確定' });
+    assert.equal(titleEl.textContent, '一般確認');
+    assert.equal(titleEl.classList.contains('modal-title-centered'), false);
+    assert.equal(descEl.textContent, '詳細說明');
+    assert.equal(descEl.classList.contains('hidden'), false);
+    assert.equal(actionsEl.classList.contains('between'), false);
+    assert.equal(actionsEl.classList.contains('end'), true);
+    assert.equal(confirmBtn.textContent, '確定');
   });
 });

@@ -938,8 +938,25 @@
   // Modals (Confirmation & Batch Prompts + Lightbox)
   // --------------------------------------------------------------------------
   function openActionModal(cfg) {
-    $('action-modal-title').textContent = cfg.title || '確認操作';
-    $('action-modal-desc').textContent = cfg.desc || '';
+    var titleEl = $('action-modal-title');
+    if (cfg.titleHtml) {
+      titleEl.innerHTML = cfg.titleHtml;
+    } else {
+      titleEl.textContent = cfg.title || '確認操作';
+    }
+    titleEl.classList.toggle('modal-title-centered', Boolean(cfg.centerTitle));
+
+    var descEl = $('action-modal-desc');
+    var descText = cfg.desc || '';
+    descEl.textContent = descText;
+    descEl.classList.toggle('hidden', !descText);
+
+    var actionsEl = $('action-modal-actions');
+    if (actionsEl) {
+      actionsEl.classList.toggle('between', Boolean(cfg.splitActions));
+      actionsEl.classList.toggle('end', !cfg.splitActions);
+    }
+
     var confirmBtn = $('btn-action-confirm');
     confirmBtn.textContent = cfg.confirmLabel || '確定';
     confirmBtn.className = 'btn btn-sm ' + (cfg.danger ? 'btn-danger' : 'btn-primary');
@@ -970,9 +987,11 @@
 
   function confirmDeleteProduct(item) {
     openActionModal({
-      title: '確認刪除商品',
-      desc: '確定要永久刪除「' + item.name + '」嗎？此動作無法直接復原。',
-      confirmLabel: '確認刪除',
+      titleHtml: '確定刪除 <span class="modal-title-danger">' + escapeHtml((item && item.name) || '') + '</span> ？',
+      centerTitle: true,
+      desc: '',
+      confirmLabel: '刪除',
+      splitActions: true,
       danger: true,
       onConfirm: async function () {
         invalidateCachedEtags();
