@@ -1740,4 +1740,50 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     assert.equal(delBackdrop.classList.contains('hidden'), true);
     assert.equal(previewBackdrop.classList.contains('hidden'), true);
   });
+
+  it('16. Frontend edit/register price, cost, stock, and expiry fields enforce ASCII Arabic digits only', async () => {
+    const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    for (const id of ['reg-price', 'reg-stock', 'reg-expiry', 'reg-cost']) {
+      assert.ok(indexHtml.includes(`inputmode="numeric" pattern="[0-9]*" id="${id}"`), `expected numeric attrs on ${id}`);
+    }
+
+    const h = createHarness({ withNeuralModel: true, initialPattern: 'coffee' });
+    await h.boot();
+
+    for (const id of ['reg-price', 'reg-cost', 'reg-stock', 'reg-expiry']) {
+      const inp = h.elements.get(id);
+      const letterEv = { type: 'keydown', key: 'a', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      inp.dispatchEvent(letterEv);
+      assert.equal(letterEv.defaultPrevented, true, `${id} prevents letter keydown`);
+
+      const dashEv = { type: 'keydown', key: '-', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      inp.dispatchEvent(dashEv);
+      assert.equal(dashEv.defaultPrevented, true, `${id} prevents hyphen keydown`);
+
+      const dotEv = { type: 'keydown', key: '.', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      inp.dispatchEvent(dotEv);
+      assert.equal(dotEv.defaultPrevented, true, `${id} prevents dot keydown`);
+
+      const digitEv = { type: 'keydown', key: '9', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      inp.dispatchEvent(digitEv);
+      assert.equal(digitEv.defaultPrevented, false, `${id} allows ASCII digit keydown`);
+
+      const biBad = { type: 'beforeinput', inputType: 'insertText', data: '/', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+      inp.dispatchEvent(biBad);
+      assert.equal(biBad.defaultPrevented, true, `${id} prevents slash insertText`);
+
+      inp.value = '２０ab27-06/01';
+      inp.dispatchEvent({ type: 'input' });
+      assert.equal(inp.value, '270601', `${id} strips non-ASCII and punctuation on input`);
+    }
+
+    // Verify blur cleans any unstripped characters left after IME composition
+    const expEl = h.elements.get('reg-expiry');
+    expEl.dispatchEvent({ type: 'compositionstart' });
+    expEl.value = '2027-09-15';
+    expEl.dispatchEvent({ type: 'input' });
+    assert.equal(expEl.value, '2027-09-15');
+    expEl.dispatchEvent({ type: 'compositionend' });
+    assert.equal(expEl.value, '20270915');
+  });
 });

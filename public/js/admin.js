@@ -716,12 +716,12 @@
 
       $('edit-id').value = p.id || '';
       $('edit-name').value = p.name || '';
-      $('edit-price').value = p.price != null ? p.price : 0;
-      $('edit-stock').value = p.stock != null ? p.stock : 0;
-      $('edit-expiry').value = p.expiryDate || '';
-      $('edit-expiry-warn-days').value = p.expiryWarnDays != null ? p.expiryWarnDays : 30;
-      $('edit-cost').value = p.cost != null ? p.cost : 0;
-      $('edit-min-stock').value = p.minStock != null ? p.minStock : 5;
+      $('edit-price').value = String(p.price != null ? Math.max(0, Math.floor(Number(p.price) || 0)) : 0);
+      $('edit-stock').value = String(p.stock != null ? Math.max(0, Math.floor(Number(p.stock) || 0)) : 0);
+      $('edit-expiry').value = String(p.expiryDate || '').replace(/[^0-9]/g, '');
+      $('edit-expiry-warn-days').value = String(p.expiryWarnDays != null ? Math.max(0, Math.floor(Number(p.expiryWarnDays) || 0)) : 30);
+      $('edit-cost').value = String(p.cost != null ? Math.max(0, Math.floor(Number(p.cost) || 0)) : 0);
+      $('edit-min-stock').value = String(p.minStock != null ? Math.max(0, Math.floor(Number(p.minStock) || 0)) : 5);
       $('edit-category').value = p.category || '';
       $('edit-spec').value = p.spec || '';
 
@@ -874,8 +874,51 @@
     });
   }
 
+  function sanitizeDigitsOnly(raw) {
+    return String(raw == null ? '' : raw).replace(/[^0-9]/g, '');
+  }
+
+  function bindDigitsOnlyInput(inputEl) {
+    if (!inputEl) return;
+    var composing = false;
+    function sanitize() {
+      var raw = String(inputEl.value || '');
+      var clean = sanitizeDigitsOnly(raw);
+      if (clean !== raw) {
+        inputEl.value = clean;
+      }
+    }
+    inputEl.addEventListener('keydown', function (e) {
+      if (!e || composing || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key && e.key.length === 1 && /[^0-9]/.test(e.key)) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+      }
+    });
+    inputEl.addEventListener('beforeinput', function (e) {
+      if (!e || composing || e.isComposing) return;
+      if (e.inputType === 'insertText' && typeof e.data === 'string' && /[^0-9]/.test(e.data)) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+      }
+    });
+    inputEl.addEventListener('compositionstart', function () {
+      composing = true;
+    });
+    inputEl.addEventListener('compositionend', function () {
+      composing = false;
+      sanitize();
+    });
+    inputEl.addEventListener('input', function () {
+      if (!composing) sanitize();
+    });
+    inputEl.addEventListener('blur', function () {
+      composing = false;
+      sanitize();
+    });
+  }
+
   function parseNumericField(raw) {
-    var cleaned = String(raw == null ? '' : raw).replace(/[,\s]/g, '').trim();
+    var cleaned = sanitizeDigitsOnly(raw);
+    if (!cleaned) return 0;
     var num = Number(cleaned);
     return Number.isFinite(num) ? num : 0;
   }
@@ -895,11 +938,11 @@
     var payload = {
       name: name,
       category: $('edit-category').value.trim() || '一般商品',
-      price: Math.max(0, parseNumericField($('edit-price').value)),
-      cost: Math.max(0, parseNumericField($('edit-cost').value)),
+      price: Math.max(0, Math.floor(parseNumericField($('edit-price').value))),
+      cost: Math.max(0, Math.floor(parseNumericField($('edit-cost').value))),
       stock: Math.max(0, Math.floor(parseNumericField($('edit-stock').value))),
       minStock: Math.max(0, Math.floor(parseNumericField($('edit-min-stock').value))),
-      expiryDate: $('edit-expiry').value.trim(),
+      expiryDate: sanitizeDigitsOnly($('edit-expiry').value),
       expiryWarnDays: Math.max(0, Math.floor(parseNumericField($('edit-expiry-warn-days').value))),
       spec: $('edit-spec').value.trim()
     };
@@ -1405,6 +1448,12 @@
       var grp = typeof this.closest === 'function' ? this.closest('.input-inline-group') : null;
       if (grp && this.value.trim()) grp.classList.remove('field-invalid');
     });
+    bindDigitsOnlyInput($('edit-price'));
+    bindDigitsOnlyInput($('edit-cost'));
+    bindDigitsOnlyInput($('edit-stock'));
+    bindDigitsOnlyInput($('edit-min-stock'));
+    bindDigitsOnlyInput($('edit-expiry'));
+    bindDigitsOnlyInput($('edit-expiry-warn-days'));
 
     // 10-slot photo grid actions (click empty -> upload, double-click -> preview, 500ms long-press or right-click -> replace/delete)
     var photoGrid = $('drawer-photo-grid');

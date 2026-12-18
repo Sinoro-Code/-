@@ -189,6 +189,11 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('id="edit-min-stock"'));
     assert.ok(html.includes('id="edit-expiry"'));
     assert.ok(html.includes('id="edit-expiry-warn-days"'));
+    const editFormHtml = html.slice(html.indexOf('id="drawer-product-form"'), html.indexOf('id="btn-drawer-cancel"'));
+    assert.equal(editFormHtml.includes('inputmode="decimal"'), false);
+    for (const numFieldId of ['edit-price', 'edit-stock', 'edit-cost', 'edit-min-stock', 'edit-expiry', 'edit-expiry-warn-days']) {
+      assert.ok(editFormHtml.includes(`inputmode="numeric" pattern="[0-9]*" id="${numFieldId}"`), `expected digits-only attrs on ${numFieldId}`);
+    }
     assert.ok(html.includes('id="edit-spec"'));
     assert.ok(html.includes('id="drawer-photo-grid"'));
     assert.ok(html.includes('id="slot-context-menu"'));
@@ -371,6 +376,8 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(jsText.includes('確定要永久刪除「'), false);
     assert.ok(jsText.includes('modal-title-danger'));
     assert.ok(jsText.includes('modal-title-centered'));
+    assert.ok(jsText.includes('function sanitizeDigitsOnly('));
+    assert.ok(jsText.includes('function bindDigitsOnlyInput('));
 
     const cssRes = await fetch(`${baseUrl}/css/admin.css`);
     assert.equal(cssRes.status, 200);
@@ -2230,5 +2237,129 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(actionsEl.classList.contains('between'), false);
     assert.equal(actionsEl.classList.contains('end'), true);
     assert.equal(confirmBtn.textContent, '確定');
+  });
+
+  it('restricts price, cost, stock, minStock, expiry, and expiryWarnDays in admin drawer to ASCII Arabic digits only', async () => {
+    const vm = require('node:vm');
+    const jsRes = await fetch(`${baseUrl}/js/admin.js`);
+    assert.equal(jsRes.status, 200);
+    const jsText = await jsRes.text();
+
+    const start = jsText.indexOf('function sanitizeDigitsOnly(');
+    const end = jsText.indexOf('function openActionModal(');
+    assert.ok(start > 0 && end > start);
+
+    const makeInput = (initial = '') => {
+      const listeners = new Map();
+      return {
+        value: initial,
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        trigger(type, ev = {}) {
+          const eventObj = Object.assign({ type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, ev);
+          for (const fn of listeners.get(type) || []) fn(eventObj);
+          return eventObj;
+        },
+        closest: () => null,
+        focus: () => {}
+      };
+    };
+
+    const editName = makeInput('特選咖啡豆');
+    const editCategory = makeInput('咖啡');
+    const editSpec = makeInput('中深焙');
+    const numericIds = ['edit-price', 'edit-cost', 'edit-stock', 'edit-min-stock', 'edit-expiry', 'edit-expiry-warn-days'];
+    const numInputs = Object.fromEntries(numericIds.map((id) => [id, makeInput()]));
+
+    const elements = new Map([
+      ['edit-name', editName],
+      ['edit-category', editCategory],
+      ['edit-spec', editSpec],
+      ...Object.entries(numInputs)
+    ]);
+
+    const sentPayloads = [];
+    const sandbox = {
+      state: { drawerMode: 'edit', drawerProductId: 'p-digit-1' },
+      $: (id) => elements.get(id) || null,
+      invalidateCachedEtags: () => {},
+      apiFetch: async (_url, opts) => {
+        sentPayloads.push(JSON.parse(opts.body));
+        return { ok: true, json: async () => ({ ok: true }) };
+      },
+      showToast: () => {},
+      closeDrawer: () => {},
+      refreshInventoryNow: () => {}
+    };
+
+    const setupSnippet = [
+      jsText.slice(start, end),
+      'bindDigitsOnlyInput($("edit-price"));',
+      'bindDigitsOnlyInput($("edit-cost"));',
+      'bindDigitsOnlyInput($("edit-stock"));',
+      'bindDigitsOnlyInput($("edit-min-stock"));',
+      'bindDigitsOnlyInput($("edit-expiry"));',
+      'bindDigitsOnlyInput($("edit-expiry-warn-days"));'
+    ].join('\n');
+
+    vm.createContext(sandbox);
+    vm.runInContext(setupSnippet, sandbox, { filename: 'admin-digits-only.js' });
+
+    for (const id of numericIds) {
+      const inp = numInputs[id];
+      assert.equal(inp.trigger('keydown', { key: 'a' }).defaultPrevented, true, `${id} blocks letters`);
+      assert.equal(inp.trigger('keydown', { key: '-' }).defaultPrevented, true, `${id} blocks hyphen`);
+      assert.equal(inp.trigger('keydown', { key: '.' }).defaultPrevented, true, `${id} blocks decimal dot`);
+      assert.equal(inp.trigger('keydown', { key: '/' }).defaultPrevented, true, `${id} blocks slash`);
+      assert.equal(inp.trigger('keydown', { key: '7' }).defaultPrevented, false, `${id} allows ASCII digit`);
+      assert.equal(inp.trigger('keydown', { key: 'Backspace' }).defaultPrevented, false, `${id} allows Backspace`);
+      assert.equal(inp.trigger('keydown', { key: 'v', ctrlKey: true }).defaultPrevented, false, `${id} allows Ctrl+V`);
+      assert.equal(inp.trigger('beforeinput', { inputType: 'insertText', data: '．' }).defaultPrevented, true, `${id} blocks non-ASCII insertText`);
+      assert.equal(inp.trigger('beforeinput', { inputType: 'insertText', data: '8' }).defaultPrevented, false, `${id} allows ASCII digit insertText`);
+
+      inp.value = 'NT$ １２34.5a-';
+      inp.trigger('input');
+      assert.equal(inp.value, '345', `${id} strips non-digits and full-width digits on input`);
+    }
+
+    // IME composition flow cleans up on compositionend / blur
+    const expiryInp = numInputs['edit-expiry'];
+    expiryInp.trigger('compositionstart');
+    expiryInp.value = '2027-06-30日';
+    expiryInp.trigger('input');
+    assert.equal(expiryInp.value, '2027-06-30日');
+    expiryInp.trigger('compositionend');
+    assert.equal(expiryInp.value, '20270630');
+
+    // Submit directly with mixed characters still produces pure numeric values in payload
+    numInputs['edit-price'].value = 'NT$ 1,200';
+    numInputs['edit-cost'].value = '650元';
+    numInputs['edit-stock'].value = '25件';
+    numInputs['edit-min-stock'].value = '5個';
+    numInputs['edit-expiry'].value = '2027-12-31';
+    numInputs['edit-expiry-warn-days'].value = '14天';
+    await sandbox.saveDrawerProduct();
+
+    assert.equal(sentPayloads.length, 1);
+    assert.deepEqual(
+      {
+        price: sentPayloads[0].price,
+        cost: sentPayloads[0].cost,
+        stock: sentPayloads[0].stock,
+        minStock: sentPayloads[0].minStock,
+        expiryDate: sentPayloads[0].expiryDate,
+        expiryWarnDays: sentPayloads[0].expiryWarnDays
+      },
+      {
+        price: 1200,
+        cost: 650,
+        stock: 25,
+        minStock: 5,
+        expiryDate: '20271231',
+        expiryWarnDays: 14
+      }
+    );
   });
 });

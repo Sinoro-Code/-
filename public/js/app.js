@@ -2223,6 +2223,14 @@
     isSubmittingRegistration = true;
     try {
 
+    var numericRegIds = ['reg-price', 'reg-stock', 'reg-expiry', 'reg-cost'];
+    for (var nIdx = 0; nIdx < numericRegIds.length; nIdx++) {
+      var numInp = el[numericRegIds[nIdx]];
+      if (numInp) {
+        numInp.value = String(numInp.value || '').replace(/[^0-9]/g, '');
+      }
+    }
+
     var requiredIds = ['reg-name', 'reg-price', 'reg-stock', 'reg-expiry', 'reg-cost', 'reg-category'];
     var firstInvalidEl = null;
     for (var rIdx = 0; rIdx < requiredIds.length; rIdx++) {
@@ -2268,15 +2276,15 @@
     var rawName = el['reg-name'] ? el['reg-name'].value.trim() : '';
     var prodName = rawName || ('店家商品 #' + (state.products.length + 1));
 
-    var rawPrice = el['reg-price'] ? el['reg-price'].value.trim() : '';
-    var prodPrice = rawPrice !== '' ? Math.max(0, Number(rawPrice) || 0) : 0;
+    var rawPrice = el['reg-price'] ? String(el['reg-price'].value || '').replace(/[^0-9]/g, '') : '';
+    var prodPrice = rawPrice !== '' ? Math.max(0, Math.floor(Number(rawPrice) || 0)) : 0;
 
-    var rawStock = el['reg-stock'] ? el['reg-stock'].value.trim() : '';
+    var rawStock = el['reg-stock'] ? String(el['reg-stock'].value || '').replace(/[^0-9]/g, '') : '';
     var prodStock = rawStock !== '' ? Math.max(0, Math.floor(Number(rawStock) || 0)) : 10;
 
-    var prodExpiry = el['reg-expiry'] ? el['reg-expiry'].value.trim() : '';
-    var rawCost = el['reg-cost'] ? el['reg-cost'].value.trim() : '';
-    var prodCost = rawCost !== '' ? Math.max(0, Number(rawCost) || 0) : 0;
+    var prodExpiry = el['reg-expiry'] ? String(el['reg-expiry'].value || '').replace(/[^0-9]/g, '') : '';
+    var rawCost = el['reg-cost'] ? String(el['reg-cost'].value || '').replace(/[^0-9]/g, '') : '';
+    var prodCost = rawCost !== '' ? Math.max(0, Math.floor(Number(rawCost) || 0)) : 0;
 
     var now = Date.now();
     var rawSku = el['reg-sku'] ? el['reg-sku'].value.trim() : '';
@@ -2563,10 +2571,10 @@
     switchTab('form', true);
     if (el['reg-id']) el['reg-id'].value = p.id;
     if (el['reg-name']) el['reg-name'].value = p.name || '';
-    if (el['reg-price']) el['reg-price'].value = String(Number(p.price) || 0);
-    if (el['reg-stock']) el['reg-stock'].value = String(Number.isFinite(Number(p.stock)) ? Number(p.stock) : 0);
-    if (el['reg-expiry']) el['reg-expiry'].value = p.expiryDate || '';
-    if (el['reg-cost']) el['reg-cost'].value = p.cost !== undefined && p.cost !== '' ? String(Number(p.cost) || 0) : '';
+    if (el['reg-price']) el['reg-price'].value = String(Math.max(0, Math.floor(Number(p.price) || 0)));
+    if (el['reg-stock']) el['reg-stock'].value = String(Number.isFinite(Number(p.stock)) ? Math.max(0, Math.floor(Number(p.stock))) : 0);
+    if (el['reg-expiry']) el['reg-expiry'].value = String(p.expiryDate || '').replace(/[^0-9]/g, '');
+    if (el['reg-cost']) el['reg-cost'].value = p.cost !== undefined && p.cost !== '' ? String(Math.max(0, Math.floor(Number(p.cost) || 0))) : '';
     if (el['reg-sku']) el['reg-sku'].value = p.sku || '';
     if (el['reg-barcode']) el['reg-barcode'].value = p.barcode || '';
     if (el['reg-category']) el['reg-category'].value = p.category || '一般商品';
@@ -3812,7 +3820,7 @@
 
     // Input character restrictions (IME composition-safe for Android Chinese keyboards):
     // - 品名 / 類別 / 備註: Chinese, English, and digits only
-    // - 價格 / 存量 / 成本: Digits only
+    // - 價格 / 存量 / 效期 / 成本: ASCII Arabic digits (0-9) only
     function bindInputFilter(inputEl, stripRegex) {
       if (!inputEl) return;
       var composing = false;
@@ -3823,6 +3831,18 @@
           inputEl.value = clean;
         }
       }
+      inputEl.addEventListener('keydown', function (e) {
+        if (!e || composing || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.key && e.key.length === 1 && e.key.replace(stripRegex, '') !== e.key) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+        }
+      });
+      inputEl.addEventListener('beforeinput', function (e) {
+        if (!e || composing || e.isComposing) return;
+        if (e.inputType === 'insertText' && typeof e.data === 'string' && e.data.replace(stripRegex, '') !== e.data) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+        }
+      });
       inputEl.addEventListener('compositionstart', function () {
         composing = true;
       });
@@ -3833,11 +3853,16 @@
       inputEl.addEventListener('input', function () {
         if (!composing) sanitize();
       });
+      inputEl.addEventListener('blur', function () {
+        composing = false;
+        sanitize();
+      });
     }
 
     var digitsOnlyRegex = /[^0-9]/g;
     bindInputFilter(el['reg-price'], digitsOnlyRegex);
     bindInputFilter(el['reg-stock'], digitsOnlyRegex);
+    bindInputFilter(el['reg-expiry'], digitsOnlyRegex);
     bindInputFilter(el['reg-cost'], digitsOnlyRegex);
 
     var requiredFieldIds = ['reg-name', 'reg-price', 'reg-stock', 'reg-expiry', 'reg-cost', 'reg-category'];
