@@ -173,6 +173,7 @@
   // --------------------------------------------------------------------------
   function switchView(viewName) {
     closeRowContextMenu();
+    closeSortDropdown();
     state.activeView = viewName;
     var views = ['inventory', 'sync', 'telemetry'];
     for (var i = 0; i < views.length; i++) {
@@ -453,6 +454,7 @@
     var menu = $('row-context-menu');
     if (!menu || !item) return;
     closeRowContextMenu();
+    closeSortDropdown();
     contextMenuItem = item;
     contextMenuRowEl = rowEl || null;
     if (contextMenuRowEl) contextMenuRowEl.classList.add('ctx-active');
@@ -467,6 +469,62 @@
     var top = Math.min(Math.max(pad, Number(clientY) || 0), maxY);
     menu.style.left = left + 'px';
     menu.style.top = top + 'px';
+  }
+
+  function syncSortDropdownUI() {
+    var sel = $('sort-select');
+    var val = state.sort || (sel && sel.value) || 'name_asc';
+    if (sel && sel.value !== val) sel.value = val;
+    var labelEl = $('sort-trigger-label');
+    var activeLabel = '品名排序';
+    var menu = $('sort-dropdown-menu');
+    if (menu && typeof menu.querySelectorAll === 'function') {
+      var items = menu.querySelectorAll('.sort-menu-item[data-sort-value]');
+      for (var i = 0; i < items.length; i++) {
+        var itemVal = items[i].getAttribute('data-sort-value');
+        var isMatch = itemVal === val;
+        items[i].classList.toggle('active', isMatch);
+        items[i].setAttribute('aria-selected', isMatch ? 'true' : 'false');
+        if (isMatch) {
+          var textSpan = typeof items[i].querySelector === 'function' ? items[i].querySelector('span') : null;
+          if (textSpan && textSpan.textContent) activeLabel = textSpan.textContent;
+        }
+      }
+    } else if (sel && sel.options && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex]) {
+      activeLabel = sel.options[sel.selectedIndex].textContent || activeLabel;
+    }
+    if (labelEl) labelEl.textContent = activeLabel;
+  }
+
+  function closeSortDropdown() {
+    var menu = $('sort-dropdown-menu');
+    if (menu) menu.classList.add('hidden');
+    var trigger = $('btn-sort-trigger');
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+  }
+
+  function openSortDropdown() {
+    var menu = $('sort-dropdown-menu');
+    var trigger = $('btn-sort-trigger');
+    if (!menu || !trigger) return;
+    closeRowContextMenu();
+    closeSlotContextMenu();
+    syncSortDropdownUI();
+    menu.classList.remove('hidden');
+    var rect = trigger.getBoundingClientRect();
+    var pad = 8;
+    var menuW = menu.offsetWidth || 152;
+    var menuH = menu.offsetHeight || 280;
+    var winW = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0;
+    var winH = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
+    var left = Math.max(pad, Math.min(rect.right - menuW, winW - menuW - pad));
+    var top = rect.bottom + 6;
+    if (winH > 0 && top + menuH > winH - pad && rect.top - menuH - 6 >= pad) {
+      top = rect.top - menuH - 6;
+    }
+    menu.style.left = left + 'px';
+    menu.style.top = Math.max(pad, top) + 'px';
+    trigger.setAttribute('aria-expanded', 'true');
   }
 
   function setupTableDelegation() {
@@ -1161,6 +1219,7 @@
 
     $('sort-select').addEventListener('change', function () {
       state.sort = this.value || 'name_asc';
+      syncSortDropdownUI();
       state.page = 1;
       refreshInventoryNow();
     });
@@ -1668,16 +1727,75 @@
       if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target)) {
         closeRowContextMenu();
       }
+      var sortMenu = $('sort-dropdown-menu');
+      var sortTrigger = $('btn-sort-trigger');
+      if (
+        sortMenu &&
+        !sortMenu.classList.contains('hidden') &&
+        !sortMenu.contains(e.target) &&
+        (!sortTrigger || !sortTrigger.contains(e.target))
+      ) {
+        closeSortDropdown();
+      }
     });
     document.addEventListener('contextmenu', function (e) {
       var menu = $('row-context-menu');
       if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target)) {
         closeRowContextMenu();
       }
+      var sortMenu = $('sort-dropdown-menu');
+      var sortTrigger = $('btn-sort-trigger');
+      if (
+        sortMenu &&
+        !sortMenu.classList.contains('hidden') &&
+        !sortMenu.contains(e.target) &&
+        (!sortTrigger || !sortTrigger.contains(e.target))
+      ) {
+        closeSortDropdown();
+      }
     });
-    window.addEventListener('scroll', closeRowContextMenu, { passive: true });
-    window.addEventListener('resize', closeRowContextMenu);
-    window.addEventListener('blur', closeRowContextMenu);
+    window.addEventListener('scroll', function () {
+      closeRowContextMenu();
+      closeSortDropdown();
+    }, { passive: true });
+    var tableScrollEl = typeof document.querySelector === 'function' ? document.querySelector('.table-scroll') : null;
+    if (tableScrollEl) {
+      tableScrollEl.addEventListener('scroll', closeSortDropdown, { passive: true });
+    }
+    window.addEventListener('resize', function () {
+      closeRowContextMenu();
+      closeSortDropdown();
+    });
+    window.addEventListener('blur', function () {
+      closeRowContextMenu();
+      closeSortDropdown();
+    });
+
+    if ($('btn-sort-trigger')) {
+      $('btn-sort-trigger').addEventListener('click', function (e) {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+        var sortMenu = $('sort-dropdown-menu');
+        if (sortMenu && !sortMenu.classList.contains('hidden')) {
+          closeSortDropdown();
+        } else {
+          openSortDropdown();
+        }
+      });
+    }
+    if ($('sort-dropdown-menu')) {
+      $('sort-dropdown-menu').addEventListener('click', function (e) {
+        var tEl = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+        var itemBtn = tEl && typeof tEl.closest === 'function' ? tEl.closest('.sort-menu-item[data-sort-value]') : null;
+        if (!itemBtn) return;
+        var val = itemBtn.getAttribute('data-sort-value') || 'name_asc';
+        state.sort = val;
+        if ($('sort-select')) $('sort-select').value = val;
+        syncSortDropdownUI();
+        closeSortDropdown();
+        state.page = 1;
+        refreshInventoryNow();
+      });
+    }
 
     // Generic Action Modal & Lightbox
     $('btn-action-cancel').addEventListener('click', closeActionModal);
@@ -1708,6 +1826,8 @@
           closeSlotContextMenu();
         } else if ($('row-context-menu') && !$('row-context-menu').classList.contains('hidden')) {
           closeRowContextMenu();
+        } else if ($('sort-dropdown-menu') && !$('sort-dropdown-menu').classList.contains('hidden')) {
+          closeSortDropdown();
         } else if (!$('lightbox-modal').classList.contains('hidden')) {
           closeLightbox();
         } else if (!$('action-modal').classList.contains('hidden')) {
@@ -1781,6 +1901,7 @@
     setupInteractionGuards();
     setupTableDelegation();
     bindEvents();
+    syncSortDropdownUI();
     var ok = await checkAuthStatus();
     if (ok) {
       connectBroadcastChannel();

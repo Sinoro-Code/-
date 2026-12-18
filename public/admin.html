@@ -127,7 +127,13 @@
                 <th class="col-expiry">
                   <div class="th-expiry-sort">
                     <span>效期</span>
-                    <select id="sort-select" class="control-select th-sort-select" aria-label="排序方式">
+                    <button type="button" id="btn-sort-trigger" class="th-sort-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="sort-dropdown-menu" aria-label="排序方式">
+                      <span id="sort-trigger-label">品名排序</span>
+                      <svg class="th-sort-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m6 9 6 6 6-6"></path>
+                      </svg>
+                    </button>
+                    <select id="sort-select" class="hidden" aria-hidden="true" tabindex="-1">
                       <option value="name_asc" selected>品名排序</option>
                       <option value="cost_desc">成本由多到少</option>
                       <option value="cost_asc">成本由少到多</option>
@@ -539,6 +545,18 @@
       </svg>
       <span>刪除</span>
     </button>
+  </div>
+
+  <!-- Table Header Custom Sort Dropdown Menu -->
+  <div id="sort-dropdown-menu" class="sort-dropdown-menu hidden" role="listbox" aria-label="排序方式選單">
+    <button type="button" class="sort-menu-item active" data-sort-value="name_asc" role="option" aria-selected="true"><span>品名排序</span><span class="sort-check" aria-hidden="true"></span></button>
+    <button type="button" class="sort-menu-item" data-sort-value="cost_desc" role="option" aria-selected="false"><span>成本由多到少</span><span class="sort-check" aria-hidden="true"></span></button>
+    <button type="button" class="sort-menu-item" data-sort-value="cost_asc" role="option" aria-selected="false"><span>成本由少到多</span><span class="sort-check" aria-hidden="true"></span></button>
+    <button type="button" class="sort-menu-item" data-sort-value="stock_asc" role="option" aria-selected="false"><span>庫存由少到多</span><span class="sort-check" aria-hidden="true"></span></button>
+    <button type="button" class="sort-menu-item" data-sort-value="stock_desc" role="option" aria-selected="false"><span>庫存由多到少</span><span class="sort-check" aria-hidden="true"></span></button>
+    <button type="button" class="sort-menu-item" data-sort-value="price_desc" role="option" aria-selected="false"><span>售價由高到低</span><span class="sort-check" aria-hidden="true"></span></button>
+    <button type="button" class="sort-menu-item" data-sort-value="price_asc" role="option" aria-selected="false"><span>售價由低到高</span><span class="sort-check" aria-hidden="true"></span></button>
+    <button type="button" class="sort-menu-item" data-sort-value="expiry_asc" role="option" aria-selected="false"><span>效期由近到遠</span><span class="sort-check" aria-hidden="true"></span></button>
   </div>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
