@@ -340,6 +340,15 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(cssText.includes('.col-product'));
     assert.ok(cssText.includes('.th-expiry-sort'));
     assert.ok(cssText.includes('.th-sort-select'));
+    const thSortStart = cssText.indexOf('.control-select.th-sort-select {');
+    const thSortEnd = cssText.indexOf('.th-sort-select option {');
+    assert.ok(thSortStart > 0 && thSortEnd > thSortStart);
+    const thSortRule = cssText.slice(thSortStart, thSortEnd);
+    assert.ok(thSortRule.includes('appearance: none;'));
+    assert.ok(thSortRule.includes('background-color: transparent;'));
+    assert.ok(thSortRule.includes('border: 1px solid transparent;'));
+    assert.ok(thSortRule.includes('color: var(--text-secondary);'));
+    assert.ok(cssText.includes('.th-sort-select option'));
     assert.equal(cssText.includes('.prod-cell'), false);
     assert.equal(cssText.includes('.prod-info'), false);
     assert.ok(cssText.includes('.edit-panel'));
