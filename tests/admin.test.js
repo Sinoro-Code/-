@@ -134,6 +134,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(theadBlock.includes('id="sort-select"'));
     assert.ok(theadBlock.indexOf('<span>效期</span>') < theadBlock.indexOf('id="btn-sort-trigger"'));
     assert.ok(html.includes('id="sort-dropdown-menu"'));
+    assert.equal(html.includes('sort-check'), false);
     assert.ok(html.indexOf('data-sort-value="name_asc"') < html.indexOf('data-sort-value="cost_desc"'));
     assert.ok(html.indexOf('data-sort-value="cost_desc"') < html.indexOf('data-sort-value="cost_asc"'));
     assert.ok(html.indexOf('data-sort-value="cost_asc"') < html.indexOf('data-sort-value="stock_asc"'));
@@ -358,13 +359,17 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(triggerRule.includes('border: 1px solid transparent;'));
     assert.ok(triggerRule.includes('color: var(--text-secondary);'));
     const menuRule = cssText.slice(cssText.indexOf('\n.sort-dropdown-menu {'), cssText.indexOf('\n.sort-menu-item {'));
+    assert.ok(menuRule.includes('width: max-content;'));
+    assert.equal(menuRule.includes('min-width: 152px'), false);
     assert.ok(menuRule.includes('background: var(--bg-surface);'));
     assert.ok(menuRule.includes('border: 1px solid var(--accent-border);'));
-    const activeItemRule = cssText.slice(cssText.indexOf('\n.sort-menu-item.active {'), cssText.indexOf('\n.sort-menu-item .sort-check {'));
+    const itemRule = cssText.slice(cssText.indexOf('\n.sort-menu-item {'), cssText.indexOf('\n.sort-menu-item:hover {'));
+    assert.ok(itemRule.includes('white-space: nowrap;'));
+    assert.equal(itemRule.includes('justify-content: space-between'), false);
+    const activeItemRule = cssText.slice(cssText.indexOf('\n.sort-menu-item.active {'), cssText.indexOf('\n/* Product Cell */'));
     assert.ok(activeItemRule.includes('background: var(--accent-soft);'));
     assert.ok(activeItemRule.includes('color: var(--accent);'));
-    const checkRule = cssText.slice(cssText.indexOf('\n.sort-menu-item.active .sort-check {'), cssText.indexOf('\n/* Product Cell */'));
-    assert.ok(checkRule.includes('background: var(--amber);'));
+    assert.equal(cssText.includes('.sort-check'), false);
     assert.equal(cssText.includes('.prod-cell'), false);
     assert.equal(cssText.includes('.prod-info'), false);
     assert.ok(cssText.includes('.edit-panel'));

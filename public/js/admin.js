@@ -513,7 +513,7 @@
     menu.classList.remove('hidden');
     var rect = trigger.getBoundingClientRect();
     var pad = 8;
-    var menuW = menu.offsetWidth || 152;
+    var menuW = menu.offsetWidth || 108;
     var menuH = menu.offsetHeight || 280;
     var winW = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 0;
     var winH = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 0;
