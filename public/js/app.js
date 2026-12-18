@@ -2213,6 +2213,118 @@
     return true;
   }
 
+  var EXPIRY_DATE_FULL_RE = /^\d{4} \/ \d{2} \/ \d{2}$/;
+
+  function formatExpiryDateInput(raw) {
+    var d = String(raw == null ? '' : raw).replace(/[^0-9]/g, '').slice(0, 8);
+    if (d.length <= 4) return d;
+    if (d.length <= 6) return d.slice(0, 4) + ' / ' + d.slice(4);
+    return d.slice(0, 4) + ' / ' + d.slice(4, 6) + ' / ' + d.slice(6, 8);
+  }
+
+  function formatStoredExpiryDate(raw) {
+    var txt = String(raw == null ? '' : raw).trim();
+    if (!txt) return '';
+    var m = /^(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})$/.exec(txt);
+    if (m) {
+      return m[1] + ' / ' + m[2].padStart(2, '0') + ' / ' + m[3].padStart(2, '0');
+    }
+    return formatExpiryDateInput(txt);
+  }
+
+  function digitCountToExpiryOffset(formatted, digitCount) {
+    var pos = digitCount;
+    if (digitCount > 4) pos += 3;
+    if (digitCount > 6) pos += 3;
+    return Math.min(formatted.length, Math.max(0, pos));
+  }
+
+  function bindExpiryDateInput(inputEl) {
+    if (!inputEl) return;
+    var composing = false;
+    function applyFormatted(targetDigitsBefore) {
+      var raw = String(inputEl.value || '');
+      var formatted = formatExpiryDateInput(raw);
+      if (formatted !== raw) {
+        inputEl.value = formatted;
+      }
+      if (typeof targetDigitsBefore === 'number' && typeof inputEl.setSelectionRange === 'function') {
+        var offset = digitCountToExpiryOffset(formatted, targetDigitsBefore);
+        try { inputEl.setSelectionRange(offset, offset); } catch (_) {}
+      }
+    }
+    inputEl.addEventListener('keydown', function (e) {
+      if (!e || composing || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      var val = String(inputEl.value || '');
+      var sStart = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : null;
+      var sEnd = typeof inputEl.selectionEnd === 'number' ? inputEl.selectionEnd : null;
+      if (e.key === 'Backspace' && sStart !== null && sStart === sEnd) {
+        if ((sStart === 7 || sStart === 12) && val.slice(sStart - 3, sStart) === ' / ') {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          var digitsBefore = val.slice(0, sStart - 3).replace(/[^0-9]/g, '');
+          var digitsAfter = val.slice(sStart).replace(/[^0-9]/g, '');
+          var nextDigits = digitsBefore.slice(0, -1) + digitsAfter;
+          var nextVal = formatExpiryDateInput(nextDigits);
+          inputEl.value = nextVal;
+          if (typeof inputEl.setSelectionRange === 'function') {
+            var nextPos = digitCountToExpiryOffset(nextVal, Math.max(0, digitsBefore.length - 1));
+            try { inputEl.setSelectionRange(nextPos, nextPos); } catch (_) {}
+          }
+          return;
+        }
+      }
+      if (e.key === 'Delete' && sStart !== null && sStart === sEnd) {
+        if ((sStart === 4 || sStart === 9) && val.slice(sStart, sStart + 3) === ' / ') {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          var dBefore = val.slice(0, sStart).replace(/[^0-9]/g, '');
+          var dAfter = val.slice(sStart + 3).replace(/[^0-9]/g, '');
+          var combined = dBefore + dAfter.slice(1);
+          var formattedNext = formatExpiryDateInput(combined);
+          inputEl.value = formattedNext;
+          if (typeof inputEl.setSelectionRange === 'function') {
+            var posNext = digitCountToExpiryOffset(formattedNext, dBefore.length);
+            try { inputEl.setSelectionRange(posNext, posNext); } catch (_) {}
+          }
+          return;
+        }
+      }
+      if (e.key && e.key.length === 1) {
+        if (/[^0-9]/.test(e.key)) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          return;
+        }
+        var currentDigits = val.replace(/[^0-9]/g, '');
+        var hasSelection = sStart !== null && sEnd !== null && sEnd > sStart;
+        if (currentDigits.length >= 8 && !hasSelection) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+        }
+      }
+    });
+    inputEl.addEventListener('beforeinput', function (e) {
+      if (!e || composing || e.isComposing) return;
+      if (e.inputType === 'insertText' && typeof e.data === 'string' && /[^0-9]/.test(e.data)) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+      }
+    });
+    inputEl.addEventListener('compositionstart', function () {
+      composing = true;
+    });
+    inputEl.addEventListener('compositionend', function () {
+      composing = false;
+      applyFormatted();
+    });
+    inputEl.addEventListener('input', function () {
+      if (composing) return;
+      var sStart = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : null;
+      var digitsBeforeCursor = sStart !== null ? String(inputEl.value || '').slice(0, sStart).replace(/[^0-9]/g, '').length : null;
+      applyFormatted(digitsBeforeCursor);
+    });
+    inputEl.addEventListener('blur', function () {
+      composing = false;
+      applyFormatted();
+    });
+  }
+
   var isSubmittingRegistration = false;
 
   async function handleRegistrationSubmit(e) {
@@ -2223,12 +2335,15 @@
     isSubmittingRegistration = true;
     try {
 
-    var numericRegIds = ['reg-price', 'reg-stock', 'reg-expiry', 'reg-cost'];
+    var numericRegIds = ['reg-price', 'reg-stock', 'reg-cost'];
     for (var nIdx = 0; nIdx < numericRegIds.length; nIdx++) {
       var numInp = el[numericRegIds[nIdx]];
       if (numInp) {
         numInp.value = String(numInp.value || '').replace(/[^0-9]/g, '');
       }
+    }
+    if (el['reg-expiry']) {
+      el['reg-expiry'].value = formatStoredExpiryDate(el['reg-expiry'].value);
     }
 
     var requiredIds = ['reg-name', 'reg-price', 'reg-stock', 'reg-expiry', 'reg-cost', 'reg-category'];
@@ -2237,11 +2352,12 @@
       var reqInput = el[requiredIds[rIdx]];
       if (!reqInput) continue;
       var groupEl = reqInput.parentNode;
-      var isEmpty = !String(reqInput.value || '').trim();
+      var valStr = String(reqInput.value || '').trim();
+      var isFieldInvalid = requiredIds[rIdx] === 'reg-expiry' ? !EXPIRY_DATE_FULL_RE.test(valStr) : !valStr;
       if (groupEl && groupEl.classList) {
-        groupEl.classList.toggle('field-invalid', isEmpty);
+        groupEl.classList.toggle('field-invalid', isFieldInvalid);
       }
-      if (isEmpty && !firstInvalidEl) {
+      if (isFieldInvalid && !firstInvalidEl) {
         firstInvalidEl = reqInput;
       }
     }
@@ -2282,7 +2398,7 @@
     var rawStock = el['reg-stock'] ? String(el['reg-stock'].value || '').replace(/[^0-9]/g, '') : '';
     var prodStock = rawStock !== '' ? Math.max(0, Math.floor(Number(rawStock) || 0)) : 10;
 
-    var prodExpiry = el['reg-expiry'] ? String(el['reg-expiry'].value || '').replace(/[^0-9]/g, '') : '';
+    var prodExpiry = el['reg-expiry'] ? formatStoredExpiryDate(el['reg-expiry'].value) : '';
     var rawCost = el['reg-cost'] ? String(el['reg-cost'].value || '').replace(/[^0-9]/g, '') : '';
     var prodCost = rawCost !== '' ? Math.max(0, Math.floor(Number(rawCost) || 0)) : 0;
 
@@ -2573,7 +2689,7 @@
     if (el['reg-name']) el['reg-name'].value = p.name || '';
     if (el['reg-price']) el['reg-price'].value = String(Math.max(0, Math.floor(Number(p.price) || 0)));
     if (el['reg-stock']) el['reg-stock'].value = String(Number.isFinite(Number(p.stock)) ? Math.max(0, Math.floor(Number(p.stock))) : 0);
-    if (el['reg-expiry']) el['reg-expiry'].value = String(p.expiryDate || '').replace(/[^0-9]/g, '');
+    if (el['reg-expiry']) el['reg-expiry'].value = formatStoredExpiryDate(p.expiryDate || '');
     if (el['reg-cost']) el['reg-cost'].value = p.cost !== undefined && p.cost !== '' ? String(Math.max(0, Math.floor(Number(p.cost) || 0))) : '';
     if (el['reg-sku']) el['reg-sku'].value = p.sku || '';
     if (el['reg-barcode']) el['reg-barcode'].value = p.barcode || '';
@@ -3862,19 +3978,21 @@
     var digitsOnlyRegex = /[^0-9]/g;
     bindInputFilter(el['reg-price'], digitsOnlyRegex);
     bindInputFilter(el['reg-stock'], digitsOnlyRegex);
-    bindInputFilter(el['reg-expiry'], digitsOnlyRegex);
+    bindExpiryDateInput(el['reg-expiry']);
     bindInputFilter(el['reg-cost'], digitsOnlyRegex);
 
     var requiredFieldIds = ['reg-name', 'reg-price', 'reg-stock', 'reg-expiry', 'reg-cost', 'reg-category'];
     for (var rf = 0; rf < requiredFieldIds.length; rf++) {
-      (function (reqEl) {
+      (function (reqEl, reqId) {
         if (!reqEl) return;
         reqEl.addEventListener('input', function () {
-          if (reqEl.parentNode && reqEl.parentNode.classList && String(reqEl.value || '').trim()) {
+          var valStr = String(reqEl.value || '').trim();
+          var isValid = reqId === 'reg-expiry' ? EXPIRY_DATE_FULL_RE.test(valStr) : Boolean(valStr);
+          if (reqEl.parentNode && reqEl.parentNode.classList && isValid) {
             reqEl.parentNode.classList.remove('field-invalid');
           }
         });
-      })(el[requiredFieldIds[rf]]);
+      })(el[requiredFieldIds[rf]], requiredFieldIds[rf]);
     }
 
     // 8. USB / Bluetooth HID Barcode Scanner Keyboard Wedge (<55ms keystrokes + Enter)

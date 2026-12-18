@@ -191,9 +191,10 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(html.includes('id="edit-expiry-warn-days"'));
     const editFormHtml = html.slice(html.indexOf('id="drawer-product-form"'), html.indexOf('id="btn-drawer-cancel"'));
     assert.equal(editFormHtml.includes('inputmode="decimal"'), false);
-    for (const numFieldId of ['edit-price', 'edit-stock', 'edit-cost', 'edit-min-stock', 'edit-expiry', 'edit-expiry-warn-days']) {
+    for (const numFieldId of ['edit-price', 'edit-stock', 'edit-cost', 'edit-min-stock', 'edit-expiry-warn-days']) {
       assert.ok(editFormHtml.includes(`inputmode="numeric" pattern="[0-9]*" id="${numFieldId}"`), `expected digits-only attrs on ${numFieldId}`);
     }
+    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]{4} / [0-9]{2} / [0-9]{2}" maxlength="14" placeholder="XXXX / XX / XX" id="edit-expiry"'));
     assert.ok(html.includes('id="edit-spec"'));
     assert.ok(html.includes('id="drawer-photo-grid"'));
     assert.ok(html.includes('id="slot-context-menu"'));
@@ -378,6 +379,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.ok(jsText.includes('modal-title-centered'));
     assert.ok(jsText.includes('function sanitizeDigitsOnly('));
     assert.ok(jsText.includes('function bindDigitsOnlyInput('));
+    assert.ok(jsText.includes('function formatExpiryDateInput('));
+    assert.ok(jsText.includes('function formatStoredExpiryDate('));
+    assert.ok(jsText.includes('function bindExpiryDateInput('));
 
     const cssRes = await fetch(`${baseUrl}/css/admin.css`);
     assert.equal(cssRes.status, 200);
@@ -2239,8 +2243,9 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     assert.equal(confirmBtn.textContent, '確定');
   });
 
-  it('restricts price, cost, stock, minStock, expiry, and expiryWarnDays in admin drawer to ASCII Arabic digits only', async () => {
+  it('restricts price/cost/stock/minStock/expiryWarnDays to Arabic digits and enforces XXXX / XX / XX on expiry in admin drawer', async () => {
     const vm = require('node:vm');
+    const storageEngine = require('../lib/storage-engine');
     const jsRes = await fetch(`${baseUrl}/js/admin.js`);
     assert.equal(jsRes.status, 200);
     const jsText = await jsRes.text();
@@ -2249,10 +2254,27 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     const end = jsText.indexOf('function openActionModal(');
     assert.ok(start > 0 && end > start);
 
+    const makeClassList = (initial = []) => {
+      const set = new Set(initial);
+      return {
+        add: (...c) => c.forEach((x) => set.add(x)),
+        remove: (...c) => c.forEach((x) => set.delete(x)),
+        contains: (c) => set.has(c)
+      };
+    };
+
     const makeInput = (initial = '') => {
       const listeners = new Map();
+      const group = { classList: makeClassList() };
       return {
         value: initial,
+        group,
+        selectionStart: null,
+        selectionEnd: null,
+        setSelectionRange(s, e) {
+          this.selectionStart = s;
+          this.selectionEnd = e;
+        },
         addEventListener(type, fn) {
           if (!listeners.has(type)) listeners.set(type, []);
           listeners.get(type).push(fn);
@@ -2262,7 +2284,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
           for (const fn of listeners.get(type) || []) fn(eventObj);
           return eventObj;
         },
-        closest: () => null,
+        closest: (sel) => (sel === '.input-inline-group' ? group : null),
         focus: () => {}
       };
     };
@@ -2270,17 +2292,20 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     const editName = makeInput('特選咖啡豆');
     const editCategory = makeInput('咖啡');
     const editSpec = makeInput('中深焙');
-    const numericIds = ['edit-price', 'edit-cost', 'edit-stock', 'edit-min-stock', 'edit-expiry', 'edit-expiry-warn-days'];
+    const numericIds = ['edit-price', 'edit-cost', 'edit-stock', 'edit-min-stock', 'edit-expiry-warn-days'];
     const numInputs = Object.fromEntries(numericIds.map((id) => [id, makeInput()]));
+    const expiryInp = makeInput();
 
     const elements = new Map([
       ['edit-name', editName],
       ['edit-category', editCategory],
       ['edit-spec', editSpec],
+      ['edit-expiry', expiryInp],
       ...Object.entries(numInputs)
     ]);
 
     const sentPayloads = [];
+    const toastMsgs = [];
     const sandbox = {
       state: { drawerMode: 'edit', drawerProductId: 'p-digit-1' },
       $: (id) => elements.get(id) || null,
@@ -2289,7 +2314,7 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
         sentPayloads.push(JSON.parse(opts.body));
         return { ok: true, json: async () => ({ ok: true }) };
       },
-      showToast: () => {},
+      showToast: (msg, isErr) => { toastMsgs.push({ msg, isErr }); },
       closeDrawer: () => {},
       refreshInventoryNow: () => {}
     };
@@ -2300,15 +2325,15 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
       'bindDigitsOnlyInput($("edit-cost"));',
       'bindDigitsOnlyInput($("edit-stock"));',
       'bindDigitsOnlyInput($("edit-min-stock"));',
-      'bindDigitsOnlyInput($("edit-expiry"));',
+      'bindExpiryDateInput($("edit-expiry"));',
       'bindDigitsOnlyInput($("edit-expiry-warn-days"));'
     ].join('\n');
 
     vm.createContext(sandbox);
     vm.runInContext(setupSnippet, sandbox, { filename: 'admin-digits-only.js' });
 
-    for (const id of numericIds) {
-      const inp = numInputs[id];
+    for (const id of [...numericIds, 'edit-expiry']) {
+      const inp = elements.get(id);
       assert.equal(inp.trigger('keydown', { key: 'a' }).defaultPrevented, true, `${id} blocks letters`);
       assert.equal(inp.trigger('keydown', { key: '-' }).defaultPrevented, true, `${id} blocks hyphen`);
       assert.equal(inp.trigger('keydown', { key: '.' }).defaultPrevented, true, `${id} blocks decimal dot`);
@@ -2318,31 +2343,60 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
       assert.equal(inp.trigger('keydown', { key: 'v', ctrlKey: true }).defaultPrevented, false, `${id} allows Ctrl+V`);
       assert.equal(inp.trigger('beforeinput', { inputType: 'insertText', data: '．' }).defaultPrevented, true, `${id} blocks non-ASCII insertText`);
       assert.equal(inp.trigger('beforeinput', { inputType: 'insertText', data: '8' }).defaultPrevented, false, `${id} allows ASCII digit insertText`);
+    }
 
+    for (const id of numericIds) {
+      const inp = numInputs[id];
       inp.value = 'NT$ １２34.5a-';
       inp.trigger('input');
       assert.equal(inp.value, '345', `${id} strips non-digits and full-width digits on input`);
     }
 
-    // IME composition flow cleans up on compositionend / blur
-    const expiryInp = numInputs['edit-expiry'];
+    // Expiry auto-formats progressively as XXXX / XX / XX, caps at 8 digits, and supports Backspace across " / "
+    expiryInp.value = '2027';
+    expiryInp.trigger('input');
+    assert.equal(expiryInp.value, '2027');
+
+    expiryInp.value = '20271';
+    expiryInp.trigger('input');
+    assert.equal(expiryInp.value, '2027 / 1');
+
+    expiryInp.value = '2027 / 12 / 31';
+    expiryInp.trigger('input');
+    assert.equal(expiryInp.value, '2027 / 12 / 31');
+    assert.equal(expiryInp.trigger('keydown', { key: '9' }).defaultPrevented, true);
+
+    expiryInp.value = '2027 / 06';
+    expiryInp.selectionStart = 7;
+    expiryInp.selectionEnd = 7;
+    assert.equal(expiryInp.trigger('keydown', { key: 'Backspace' }).defaultPrevented, true);
+    assert.equal(expiryInp.value, '2020 / 6');
+
+    // IME composition flow cleans up to XXXX / XX / XX on compositionend
     expiryInp.trigger('compositionstart');
     expiryInp.value = '2027-06-30日';
     expiryInp.trigger('input');
     assert.equal(expiryInp.value, '2027-06-30日');
     expiryInp.trigger('compositionend');
-    assert.equal(expiryInp.value, '20270630');
+    assert.equal(expiryInp.value, '2027 / 06 / 30');
 
-    // Submit directly with mixed characters still produces pure numeric values in payload
+    // Incomplete expiry rejects save and marks field-invalid
     numInputs['edit-price'].value = 'NT$ 1,200';
     numInputs['edit-cost'].value = '650元';
     numInputs['edit-stock'].value = '25件';
     numInputs['edit-min-stock'].value = '5個';
-    numInputs['edit-expiry'].value = '2027-12-31';
     numInputs['edit-expiry-warn-days'].value = '14天';
+    expiryInp.value = '2027 / 06';
     await sandbox.saveDrawerProduct();
+    assert.equal(sentPayloads.length, 0);
+    assert.equal(expiryInp.group.classList.contains('field-invalid'), true);
+    assert.equal(toastMsgs[0].msg, '效期格式須為 XXXX / XX / XX');
 
+    // Completing date saves formatted XXXX / XX / XX payload cleanly
+    expiryInp.value = '2027-12-31';
+    await sandbox.saveDrawerProduct();
     assert.equal(sentPayloads.length, 1);
+    assert.equal(expiryInp.group.classList.contains('field-invalid'), false);
     assert.deepEqual(
       {
         price: sentPayloads[0].price,
@@ -2357,9 +2411,15 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
         cost: 650,
         stock: 25,
         minStock: 5,
-        expiryDate: '20271231',
+        expiryDate: '2027 / 12 / 31',
         expiryWarnDays: 14
       }
     );
+
+    // Backend evaluateExpiry parses "XXXX / XX / XX" cleanly for expiry alerts & sorting
+    const expEval = storageEngine.evaluateExpiry('2027 / 01 / 05', 30, Date.UTC(2026, 11, 20));
+    assert.equal(expEval.status, 'soon');
+    assert.equal(typeof expEval.daysToExpiry, 'number');
+    assert.ok(expEval.daysToExpiry > 0 && expEval.daysToExpiry <= 30);
   });
 });

@@ -1741,11 +1741,14 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     assert.equal(previewBackdrop.classList.contains('hidden'), true);
   });
 
-  it('16. Frontend edit/register price, cost, stock, and expiry fields enforce ASCII Arabic digits only', async () => {
+  it('16. Frontend edit/register numeric fields enforce Arabic digits only and expiry formats strictly as XXXX / XX / XX', async () => {
     const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-    for (const id of ['reg-price', 'reg-stock', 'reg-expiry', 'reg-cost']) {
+    for (const id of ['reg-price', 'reg-stock', 'reg-cost']) {
       assert.ok(indexHtml.includes(`inputmode="numeric" pattern="[0-9]*" id="${id}"`), `expected numeric attrs on ${id}`);
     }
+    assert.ok(
+      indexHtml.includes('inputmode="numeric" pattern="[0-9]{4} / [0-9]{2} / [0-9]{2}" maxlength="14" placeholder="XXXX / XX / XX" id="reg-expiry"')
+    );
 
     const h = createHarness({ withNeuralModel: true, initialPattern: 'coffee' });
     await h.boot();
@@ -1771,19 +1774,63 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
       const biBad = { type: 'beforeinput', inputType: 'insertText', data: '/', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
       inp.dispatchEvent(biBad);
       assert.equal(biBad.defaultPrevented, true, `${id} prevents slash insertText`);
+    }
 
+    for (const id of ['reg-price', 'reg-cost', 'reg-stock']) {
+      const inp = h.elements.get(id);
       inp.value = '２０ab27-06/01';
       inp.dispatchEvent({ type: 'input' });
       assert.equal(inp.value, '270601', `${id} strips non-ASCII and punctuation on input`);
     }
 
-    // Verify blur cleans any unstripped characters left after IME composition
+    // Verify reg-expiry progressively enforces XXXX / XX / XX, caps at 8 digits, and supports Backspace across " / "
     const expEl = h.elements.get('reg-expiry');
+    expEl.value = '2027';
+    expEl.dispatchEvent({ type: 'input' });
+    assert.equal(expEl.value, '2027');
+
+    expEl.value = '20270';
+    expEl.dispatchEvent({ type: 'input' });
+    assert.equal(expEl.value, '2027 / 0');
+
+    expEl.value = '2027 / 0601';
+    expEl.dispatchEvent({ type: 'input' });
+    assert.equal(expEl.value, '2027 / 06 / 01');
+
+    // Blocks typing 9th digit when 8 digits are already filled
+    const ninthDigitEv = { type: 'keydown', key: '5', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    expEl.dispatchEvent(ninthDigitEv);
+    assert.equal(ninthDigitEv.defaultPrevented, true);
+
+    // Backspace immediately after "2027 / " deletes '7' and removes separator cleanly
+    expEl.value = '2027 / 06';
+    expEl.selectionStart = 7;
+    expEl.selectionEnd = 7;
+    const bsEv = { type: 'keydown', key: 'Backspace', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    expEl.dispatchEvent(bsEv);
+    assert.equal(bsEv.defaultPrevented, true);
+    assert.equal(expEl.value, '2020 / 6');
+
+    // IME composition cleans up to XXXX / XX / XX on compositionend
     expEl.dispatchEvent({ type: 'compositionstart' });
     expEl.value = '2027-09-15';
     expEl.dispatchEvent({ type: 'input' });
     assert.equal(expEl.value, '2027-09-15');
     expEl.dispatchEvent({ type: 'compositionend' });
-    assert.equal(expEl.value, '20270915');
+    assert.equal(expEl.value, '2027 / 09 / 15');
+
+    // Incomplete expiry marks parentNode as field-invalid on submit
+    h.elements.get('btn-jump-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks();
+    h.elements.get('reg-name').value = '測試商品';
+    h.elements.get('reg-price').value = '100';
+    h.elements.get('reg-stock').value = '5';
+    h.elements.get('reg-cost').value = '50';
+    h.elements.get('reg-category').value = '飲品';
+    expEl.value = '2027 / 09';
+    h.elements.get('register-product-form').dispatchEvent({ type: 'submit' });
+    await h.flushMicrotasks(8);
+    assert.equal(expEl.parentNode.classList.contains('field-invalid'), true);
+    assert.equal(h.idbStores.products.size, 0);
   });
 });

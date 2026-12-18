@@ -713,12 +713,17 @@
         var nameGrp = nameInp.closest('.input-inline-group');
         if (nameGrp) nameGrp.classList.remove('field-invalid');
       }
+      var expiryInp = $('edit-expiry');
+      if (expiryInp && typeof expiryInp.closest === 'function') {
+        var expiryGrp = expiryInp.closest('.input-inline-group');
+        if (expiryGrp) expiryGrp.classList.remove('field-invalid');
+      }
 
       $('edit-id').value = p.id || '';
       $('edit-name').value = p.name || '';
       $('edit-price').value = String(p.price != null ? Math.max(0, Math.floor(Number(p.price) || 0)) : 0);
       $('edit-stock').value = String(p.stock != null ? Math.max(0, Math.floor(Number(p.stock) || 0)) : 0);
-      $('edit-expiry').value = String(p.expiryDate || '').replace(/[^0-9]/g, '');
+      $('edit-expiry').value = formatStoredExpiryDate(p.expiryDate || '');
       $('edit-expiry-warn-days').value = String(p.expiryWarnDays != null ? Math.max(0, Math.floor(Number(p.expiryWarnDays) || 0)) : 30);
       $('edit-cost').value = String(p.cost != null ? Math.max(0, Math.floor(Number(p.cost) || 0)) : 0);
       $('edit-min-stock').value = String(p.minStock != null ? Math.max(0, Math.floor(Number(p.minStock) || 0)) : 5);
@@ -916,6 +921,118 @@
     });
   }
 
+  var EXPIRY_DATE_FULL_RE = /^\d{4} \/ \d{2} \/ \d{2}$/;
+
+  function formatExpiryDateInput(raw) {
+    var d = sanitizeDigitsOnly(raw).slice(0, 8);
+    if (d.length <= 4) return d;
+    if (d.length <= 6) return d.slice(0, 4) + ' / ' + d.slice(4);
+    return d.slice(0, 4) + ' / ' + d.slice(4, 6) + ' / ' + d.slice(6, 8);
+  }
+
+  function formatStoredExpiryDate(raw) {
+    var txt = String(raw == null ? '' : raw).trim();
+    if (!txt) return '';
+    var m = /^(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})$/.exec(txt);
+    if (m) {
+      return m[1] + ' / ' + m[2].padStart(2, '0') + ' / ' + m[3].padStart(2, '0');
+    }
+    return formatExpiryDateInput(txt);
+  }
+
+  function digitCountToExpiryOffset(formatted, digitCount) {
+    var pos = digitCount;
+    if (digitCount > 4) pos += 3;
+    if (digitCount > 6) pos += 3;
+    return Math.min(formatted.length, Math.max(0, pos));
+  }
+
+  function bindExpiryDateInput(inputEl) {
+    if (!inputEl) return;
+    var composing = false;
+    function applyFormatted(targetDigitsBefore) {
+      var raw = String(inputEl.value || '');
+      var formatted = formatExpiryDateInput(raw);
+      if (formatted !== raw) {
+        inputEl.value = formatted;
+      }
+      if (typeof targetDigitsBefore === 'number' && typeof inputEl.setSelectionRange === 'function') {
+        var offset = digitCountToExpiryOffset(formatted, targetDigitsBefore);
+        try { inputEl.setSelectionRange(offset, offset); } catch (_) {}
+      }
+    }
+    inputEl.addEventListener('keydown', function (e) {
+      if (!e || composing || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      var val = String(inputEl.value || '');
+      var sStart = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : null;
+      var sEnd = typeof inputEl.selectionEnd === 'number' ? inputEl.selectionEnd : null;
+      if (e.key === 'Backspace' && sStart !== null && sStart === sEnd) {
+        if ((sStart === 7 || sStart === 12) && val.slice(sStart - 3, sStart) === ' / ') {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          var digitsBefore = val.slice(0, sStart - 3).replace(/[^0-9]/g, '');
+          var digitsAfter = val.slice(sStart).replace(/[^0-9]/g, '');
+          var nextDigits = digitsBefore.slice(0, -1) + digitsAfter;
+          var nextVal = formatExpiryDateInput(nextDigits);
+          inputEl.value = nextVal;
+          if (typeof inputEl.setSelectionRange === 'function') {
+            var nextPos = digitCountToExpiryOffset(nextVal, Math.max(0, digitsBefore.length - 1));
+            try { inputEl.setSelectionRange(nextPos, nextPos); } catch (_) {}
+          }
+          return;
+        }
+      }
+      if (e.key === 'Delete' && sStart !== null && sStart === sEnd) {
+        if ((sStart === 4 || sStart === 9) && val.slice(sStart, sStart + 3) === ' / ') {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          var dBefore = val.slice(0, sStart).replace(/[^0-9]/g, '');
+          var dAfter = val.slice(sStart + 3).replace(/[^0-9]/g, '');
+          var combined = dBefore + dAfter.slice(1);
+          var formattedNext = formatExpiryDateInput(combined);
+          inputEl.value = formattedNext;
+          if (typeof inputEl.setSelectionRange === 'function') {
+            var posNext = digitCountToExpiryOffset(formattedNext, dBefore.length);
+            try { inputEl.setSelectionRange(posNext, posNext); } catch (_) {}
+          }
+          return;
+        }
+      }
+      if (e.key && e.key.length === 1) {
+        if (/[^0-9]/.test(e.key)) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+          return;
+        }
+        var currentDigits = val.replace(/[^0-9]/g, '');
+        var hasSelection = sStart !== null && sEnd !== null && sEnd > sStart;
+        if (currentDigits.length >= 8 && !hasSelection) {
+          if (typeof e.preventDefault === 'function') e.preventDefault();
+        }
+      }
+    });
+    inputEl.addEventListener('beforeinput', function (e) {
+      if (!e || composing || e.isComposing) return;
+      if (e.inputType === 'insertText' && typeof e.data === 'string' && /[^0-9]/.test(e.data)) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+      }
+    });
+    inputEl.addEventListener('compositionstart', function () {
+      composing = true;
+    });
+    inputEl.addEventListener('compositionend', function () {
+      composing = false;
+      applyFormatted();
+    });
+    inputEl.addEventListener('input', function () {
+      if (composing) return;
+      var sStart = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : null;
+      var digitsBeforeCursor = sStart !== null ? String(inputEl.value || '').slice(0, sStart).replace(/[^0-9]/g, '').length : null;
+      applyFormatted(digitsBeforeCursor);
+    });
+    inputEl.addEventListener('blur', function () {
+      composing = false;
+      applyFormatted();
+    });
+  }
+
   function parseNumericField(raw) {
     var cleaned = sanitizeDigitsOnly(raw);
     if (!cleaned) return 0;
@@ -935,6 +1052,18 @@
     }
     if (nameGrp) nameGrp.classList.remove('field-invalid');
 
+    var expiryInp = $('edit-expiry');
+    var expiryGrp = expiryInp && typeof expiryInp.closest === 'function' ? expiryInp.closest('.input-inline-group') : null;
+    var expiryVal = formatStoredExpiryDate(expiryInp ? expiryInp.value : '');
+    if (expiryInp) expiryInp.value = expiryVal;
+    if (expiryVal && !EXPIRY_DATE_FULL_RE.test(expiryVal)) {
+      if (expiryGrp) expiryGrp.classList.add('field-invalid');
+      showToast('效期格式須為 XXXX / XX / XX', true);
+      if (expiryInp) expiryInp.focus();
+      return;
+    }
+    if (expiryGrp) expiryGrp.classList.remove('field-invalid');
+
     var payload = {
       name: name,
       category: $('edit-category').value.trim() || '一般商品',
@@ -942,7 +1071,7 @@
       cost: Math.max(0, Math.floor(parseNumericField($('edit-cost').value))),
       stock: Math.max(0, Math.floor(parseNumericField($('edit-stock').value))),
       minStock: Math.max(0, Math.floor(parseNumericField($('edit-min-stock').value))),
-      expiryDate: sanitizeDigitsOnly($('edit-expiry').value),
+      expiryDate: expiryVal,
       expiryWarnDays: Math.max(0, Math.floor(parseNumericField($('edit-expiry-warn-days').value))),
       spec: $('edit-spec').value.trim()
     };
@@ -1452,7 +1581,12 @@
     bindDigitsOnlyInput($('edit-cost'));
     bindDigitsOnlyInput($('edit-stock'));
     bindDigitsOnlyInput($('edit-min-stock'));
-    bindDigitsOnlyInput($('edit-expiry'));
+    bindExpiryDateInput($('edit-expiry'));
+    $('edit-expiry').addEventListener('input', function () {
+      var grp = typeof this.closest === 'function' ? this.closest('.input-inline-group') : null;
+      var valStr = String(this.value || '').trim();
+      if (grp && (!valStr || EXPIRY_DATE_FULL_RE.test(valStr))) grp.classList.remove('field-invalid');
+    });
     bindDigitsOnlyInput($('edit-expiry-warn-days'));
 
     // 10-slot photo grid actions (click empty -> upload, double-click -> preview, 500ms long-press or right-click -> replace/delete)
