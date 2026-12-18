@@ -1310,11 +1310,6 @@ input, textarea, [contenteditable="true"] {
   min-width: 0;
 }
 
-.expiry-seg::placeholder {
-  color: var(--text-muted);
-  opacity: 0.72;
-}
-
 .expiry-seg-year {
   width: 4.4ch;
   flex: 0 0 4.4ch;

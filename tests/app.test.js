@@ -1776,10 +1776,13 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     }
     assert.ok(indexHtml.includes('id="reg-expiry-group"'));
     assert.ok(indexHtml.includes('id="reg-expiry-segments"'));
-    assert.ok(indexHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="XXXX" id="reg-expiry-year"'));
-    assert.ok(indexHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="reg-expiry-month"'));
-    assert.ok(indexHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="reg-expiry-day"'));
+    assert.ok(indexHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="4" id="reg-expiry-year"'));
+    assert.ok(indexHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" id="reg-expiry-month"'));
+    assert.ok(indexHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" id="reg-expiry-day"'));
     const expiryBlockHtml = indexHtml.slice(indexHtml.indexOf('id="reg-expiry-group"'), indexHtml.indexOf('for="reg-cost"'));
+    assert.equal(expiryBlockHtml.includes('placeholder='), false);
+    assert.equal(expiryBlockHtml.includes('XXXX'), false);
+    assert.equal(expiryBlockHtml.includes('XX'), false);
     assert.equal((expiryBlockHtml.match(/<span class="expiry-sep" aria-hidden="true">\/<\/span>/g) || []).length, 2);
     assert.ok(expiryBlockHtml.includes('<input type="hidden" id="reg-expiry" value="" />'));
     assert.ok(stylesCss.includes('.expiry-segmented-input'));

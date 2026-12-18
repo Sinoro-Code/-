@@ -199,9 +199,13 @@ describe('VisionPOS Web Admin Backend, Media Externalization & Google Drive Sync
     for (const numFieldId of ['edit-price', 'edit-stock', 'edit-cost', 'edit-min-stock', 'edit-expiry-warn-days']) {
       assert.ok(editFormHtml.includes(`inputmode="numeric" pattern="[0-9]*" id="${numFieldId}"`), `expected digits-only attrs on ${numFieldId}`);
     }
-    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="XXXX" id="edit-expiry-year"'));
-    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="edit-expiry-month"'));
-    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="XX" id="edit-expiry-day"'));
+    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="4" id="edit-expiry-year"'));
+    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" id="edit-expiry-month"'));
+    assert.ok(editFormHtml.includes('inputmode="numeric" pattern="[0-9]*" maxlength="2" id="edit-expiry-day"'));
+    const editExpiryHtml = editFormHtml.slice(editFormHtml.indexOf('id="edit-expiry-group"'), editFormHtml.indexOf('for="edit-expiry-warn-days"'));
+    assert.equal(editExpiryHtml.includes('placeholder='), false);
+    assert.equal(editExpiryHtml.includes('XXXX'), false);
+    assert.equal(editExpiryHtml.includes('XX'), false);
     assert.equal((editFormHtml.match(/<span class="expiry-sep" aria-hidden="true">\/<\/span>/g) || []).length, 2);
     assert.ok(editFormHtml.includes('<input type="hidden" id="edit-expiry" value="" />'));
     assert.ok(html.includes('id="edit-spec"'));
