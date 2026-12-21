@@ -54,6 +54,9 @@ let html = fs.readFileSync(path.join(pubDir, 'index.html'), 'utf8');
 const rawCss = fs.readFileSync(path.join(pubDir, 'css/styles.css'), 'utf8');
 const rawEngine = fs.readFileSync(path.join(pubDir, 'js/vision-engine.js'), 'utf8');
 const rawApp = fs.readFileSync(path.join(pubDir, 'js/app.js'), 'utf8');
+const rawIconSvg = fs.readFileSync(path.join(pubDir, 'icon.svg'), 'utf8');
+const minIconSvg = rawIconSvg.replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
+const iconDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(minIconSvg)}`;
 
 const minCss = compactCss(rawCss);
 const minEngine = compactJsSafe(rawEngine, 'vision-engine.js');
@@ -67,7 +70,10 @@ if (!cssRe.test(html)) throw new Error('Standalone build failed: styles.css link
 if (!engineRe.test(html)) throw new Error('Standalone build failed: vision-engine.js script tag not found in index.html');
 if (!appRe.test(html)) throw new Error('Standalone build failed: app.js script tag not found in index.html');
 
-html = html.replace(/<link rel="icon" href="\/icon\.svg(?:\?[^"]*)?" type="image\/svg\+xml" \/>/, '');
+html = html.replace(
+  /<link rel="icon" href="\/icon\.svg(?:\?[^"]*)?" type="image\/svg\+xml" \/>/,
+  () => `<link rel="icon" href="${iconDataUri}" type="image/svg+xml" />`
+);
 html = html.replace(/<link rel="manifest" href="\/manifest\.json(?:\?[^"]*)?" \/>/, '');
 html = html.replace(cssRe, () => '<style>\n' + minCss + '\n</style>');
 html = html.replace(engineRe, () => '<script>\n' + minEngine + '\n</script>');

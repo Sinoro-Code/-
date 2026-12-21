@@ -1746,6 +1746,26 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     const longClickableIdx = mainActivity.indexOf('webView.setLongClickable(false);');
     assert.ok(listenerIdx > 0 && longClickableIdx > listenerIdx);
 
+    // Unified Web Admin 3D cube brand logo across icon.svg, Android launcher icons, and manifest
+    const rootDir = path.join(__dirname, '..');
+    const iconSvg = fs.readFileSync(path.join(rootDir, 'public', 'icon.svg'), 'utf8');
+    const fallbackIconXml = fs.readFileSync(path.join(rootDir, 'android', 'res', 'drawable', 'ic_launcher.xml'), 'utf8');
+    const bgIconXml = fs.readFileSync(path.join(rootDir, 'android', 'res', 'drawable', 'ic_launcher_background.xml'), 'utf8');
+    const fgIconXml = fs.readFileSync(path.join(rootDir, 'android', 'res', 'drawable', 'ic_launcher_foreground.xml'), 'utf8');
+    const adaptiveIconXml = fs.readFileSync(path.join(rootDir, 'android', 'res', 'drawable-v26', 'ic_launcher.xml'), 'utf8');
+    const manifestXml = fs.readFileSync(path.join(rootDir, 'android', 'AndroidManifest.xml'), 'utf8');
+
+    assert.ok(iconSvg.includes('#d6f0e6') && iconSvg.includes('#faefd7') && iconSvg.includes('#0c885a'));
+    assert.ok(iconSvg.includes('M21 8a2 2 0 0 0-1-1.73') && iconSvg.includes('M12 22V12'));
+    assert.equal(iconSvg.includes('r="76"'), false);
+
+    assert.ok(fallbackIconXml.includes('#0C885A') && fallbackIconXml.includes('M21,8 a2,2 0 0,0 -1,-1.73') && fallbackIconXml.includes('M12,22 V12'));
+    assert.equal(fallbackIconXml.includes('M34,39 L43,39'), false);
+    assert.ok(bgIconXml.includes('#D6F0E6') && bgIconXml.includes('#FAEFD7') && bgIconXml.includes('android:angle="315"'));
+    assert.ok(fgIconXml.includes('#0C885A') && fgIconXml.includes('M21,8 a2,2 0 0,0 -1,-1.73') && fgIconXml.includes('M12,22 V12'));
+    assert.ok(adaptiveIconXml.includes('@drawable/ic_launcher_background') && adaptiveIconXml.includes('@drawable/ic_launcher_foreground'));
+    assert.ok(manifestXml.includes('android:roundIcon="@drawable/ic_launcher"'));
+
     // Modals/popups must not dismiss on backdrop click and must close via explicit buttons
     const ctxBackdrop = h.elements.get('card-context-menu-backdrop');
     const delBackdrop = h.elements.get('delete-confirm-backdrop');
