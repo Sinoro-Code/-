@@ -1,0 +1,29 @@
+{$JIKU_DOMAIN:jiku.example.com} {
+	# 限制單次請求上限（需略大於 Server 預設 8MB JSON / base64 圖片上傳限制）
+	request_body {
+		max_size 10MB
+	}
+
+	# 基礎 HTTPS 安全強化標頭（其餘 X-Content-Type-Options / X-Frame-Options 由 server.js 輸出）
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# SSE 即時同步串流：停用壓縮與緩衝，並設定零逾時避免長連線中斷
+	handle /api/events* {
+		reverse_proxy 127.0.0.1:3000 {
+			flush_interval -1
+			transport http {
+				read_timeout 0
+				write_timeout 0
+			}
+		}
+	}
+
+	# 一般 API、後台與靜態資源：啟用 zstd / gzip 壓縮
+	handle {
+		encode zstd gzip
+		reverse_proxy 127.0.0.1:3000
+	}
+}

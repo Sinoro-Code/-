@@ -418,4 +418,58 @@ describe('VisionPOS server API & persistence', () => {
     });
     assert.ok(traversalStatus === 403 || traversalStatus === 404, `Expected 403/404, got ${traversalStatus}`);
   });
+
+  it('Multi-origin CORS automatically permits Android APK origin unless opted out', async () => {
+    const prevCors = process.env.VISIONPOS_CORS_ORIGIN;
+    const prevAllowApk = process.env.VISIONPOS_ALLOW_APK_ORIGIN;
+    process.env.VISIONPOS_CORS_ORIGIN = 'https://jiku.example.com, https://admin.example.com/';
+    delete process.env.VISIONPOS_ALLOW_APK_ORIGIN;
+
+    try {
+      // 1. Allowed configured web origin
+      const resWeb = await fetch(`${baseUrl}/api/health`, {
+        headers: { Origin: 'https://jiku.example.com' }
+      });
+      assert.equal(resWeb.status, 200);
+      assert.equal(resWeb.headers.get('access-control-allow-origin'), 'https://jiku.example.com');
+      assert.ok((resWeb.headers.get('vary') || '').includes('Origin'));
+
+      // 2. Android APK virtual origin automatically allowed
+      const resApk = await fetch(`${baseUrl}/api/health`, {
+        headers: { Origin: 'https://visionpos.local' }
+      });
+      assert.equal(resApk.status, 200);
+      assert.equal(resApk.headers.get('access-control-allow-origin'), 'https://visionpos.local');
+      assert.ok((resApk.headers.get('vary') || '').includes('Origin'));
+
+      // 3. Preflight OPTIONS echoes matching APK origin with Vary: Origin
+      const resOpt = await fetch(`${baseUrl}/api/products`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://visionpos.local' }
+      });
+      assert.equal(resOpt.status, 204);
+      assert.equal(resOpt.headers.get('access-control-allow-origin'), 'https://visionpos.local');
+      assert.ok((resOpt.headers.get('vary') || '').includes('Origin'));
+
+      // 4. Untrusted origin does NOT receive echoed origin or '*'
+      const resEvil = await fetch(`${baseUrl}/api/health`, {
+        headers: { Origin: 'https://evil.example.net' }
+      });
+      assert.equal(resEvil.status, 200);
+      assert.equal(resEvil.headers.get('access-control-allow-origin'), 'https://jiku.example.com');
+
+      // 5. Explicit opt-out blocks APK origin
+      process.env.VISIONPOS_ALLOW_APK_ORIGIN = 'false';
+      const resApkBlocked = await fetch(`${baseUrl}/api/health`, {
+        headers: { Origin: 'https://visionpos.local' }
+      });
+      assert.equal(resApkBlocked.status, 200);
+      assert.equal(resApkBlocked.headers.get('access-control-allow-origin'), 'https://jiku.example.com');
+    } finally {
+      if (prevCors === undefined) delete process.env.VISIONPOS_CORS_ORIGIN;
+      else process.env.VISIONPOS_CORS_ORIGIN = prevCors;
+      if (prevAllowApk === undefined) delete process.env.VISIONPOS_ALLOW_APK_ORIGIN;
+      else process.env.VISIONPOS_ALLOW_APK_ORIGIN = prevAllowApk;
+    }
+  });
 });

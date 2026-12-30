@@ -1,0 +1,40 @@
+[Unit]
+Description=Jiku System (VisionPOS Edge) Ultra-Low-Latency Server
+Documentation=https://github.com/Sinoro-Code/-
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jiku
+Group=jiku
+WorkingDirectory=/opt/jiku-system
+EnvironmentFile=/etc/jiku-system/jiku-system.env
+ExecStart=/usr/bin/node /opt/jiku-system/server.js
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+
+# 資源與權限最小化隔離（Hardened systemd）
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+UMask=0027
+ReadWritePaths=/var/lib/jiku-system
+
+# 日誌輸出至 systemd journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=jiku-server
+
+[Install]
+WantedBy=multi-user.target

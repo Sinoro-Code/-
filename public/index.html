@@ -26,6 +26,10 @@
               <span class="status-dot eco" id="hud-scan-dot" style="background-color:#f59f1f"></span>
               <span id="hud-live-label">待機中</span>
             </div>
+            <button type="button" class="hud-sync-btn state-offline hidden" id="btn-server-sync" aria-label="雲端伺服器連線設定">
+              <span class="hud-sync-dot" id="hud-sync-dot" aria-hidden="true"></span>
+              <span id="hud-sync-label">離線</span>
+            </button>
           </div>
 
           <!-- ROI Target Reticle -->
@@ -220,6 +224,32 @@
     <div class="photo-preview-box">
       <button type="button" class="photo-preview-close" id="btn-close-photo-preview" aria-label="關閉預覽">&times;</button>
       <img id="photo-preview-img" class="photo-preview-img" src="" alt="相片放大預覽" />
+    </div>
+  </div>
+
+  <!-- Remote Server Sync Settings Modal (Android APK / Standalone file:// 連線至雲端 VPS 或區域伺服器) -->
+  <div id="server-sync-backdrop" class="context-menu-backdrop hidden" role="presentation">
+    <div id="server-sync-modal" class="server-sync-modal" role="dialog" aria-modal="true" aria-labelledby="server-sync-title">
+      <h2 class="server-sync-title" id="server-sync-title">伺服器連線</h2>
+      <p class="server-sync-status" id="server-sync-status">目前為離線單機模式</p>
+      <form id="server-sync-form" class="server-sync-form" novalidate>
+        <div class="server-sync-fields">
+          <label class="server-sync-field" for="server-sync-url">
+            <span class="server-sync-field-label">伺服器網址</span>
+            <input type="url" id="server-sync-url" class="server-sync-input" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://jiku.yourdomain.com" />
+          </label>
+          <label class="server-sync-field" for="server-sync-pin">
+            <span class="server-sync-field-label">管理員 PIN 碼（選填，刪除商品時使用）</span>
+            <input type="password" id="server-sync-pin" class="server-sync-input" inputmode="numeric" autocomplete="off" placeholder="留空表示僅同步檢視與建檔" />
+          </label>
+        </div>
+        <p class="server-sync-feedback hidden" id="server-sync-feedback" role="status" aria-live="polite"></p>
+        <div class="server-sync-actions">
+          <button type="button" class="btn btn-secondary" id="btn-server-sync-cancel">取消</button>
+          <button type="button" class="btn btn-danger hidden" id="btn-server-sync-disconnect">中斷連線</button>
+          <button type="submit" class="btn btn-primary" id="btn-server-sync-save">連線</button>
+        </div>
+      </form>
     </div>
   </div>
 

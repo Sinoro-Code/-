@@ -239,10 +239,12 @@ sequenceDiagram
 
 | 環境變數 | 預設值 | 說明 |
 | :--- | :--- | :--- |
-| `PORT` | `3000` | HTTP 伺服器監聽埠號（綁定 `0.0.0.0`） |
+| `HOST` | `0.0.0.0` | HTTP 伺服器監聽位址（VPS 反向代理範本預設為 `127.0.0.1`） |
+| `PORT` | `3000` | HTTP 伺服器監聽埠號 |
 | `VISIONPOS_DATA_DIR` | `./data` | `store.json`、`.bak`、`orders-*.jsonl`、`media/` 與 `gdrive-config.json` 儲存根目錄 |
 | `VISIONPOS_ADMIN_PIN` | *(未設定)* | 管理員登入與高權限操作（刪除、重設、備份、還原與 `/api/admin/*`）PIN 碼；未設定則免密碼 |
-| `VISIONPOS_CORS_ORIGIN` | `*` | 回應 `Access-Control-Allow-Origin` 標頭設定值 |
+| `VISIONPOS_CORS_ORIGIN` | `*` | 允許跨來源存取的網頁 Origin 清單（支援逗號分隔多來源，回應 `Vary: Origin`） |
+| `VISIONPOS_ALLOW_APK_ORIGIN` | `true` | 當 `VISIONPOS_CORS_ORIGIN` 已限制特定網域時，是否自動允許 Android APK 虛擬來源 (`https://visionpos.local`) 跨網域同步；設為 `false` 可停用 |
 | `VISIONPOS_MAX_SSE_CLIENTS` | `64` | 同時允許的最大 SSE 即時連線裝置數量上限 |
 | `VISIONPOS_MAX_BODY_BYTES` | `8388608` (8 MB) | 單次 API 請求主體上限（最低 `1024`，超限回傳 `413`） |
 | `GDRIVE_SERVICE_ACCOUNT_JSON` | *(未設定)* | Google Service Account 金鑰（原始 JSON 字串或 Base64 編碼，可留空改於 `/admin` 介面設定） |
@@ -342,6 +344,42 @@ cd ~/- && git pull && systemctl --user restart jiku-server
 2. 於目標 Google Drive 資料夾點選「共用」，將 Service Account 信箱（`client_email`）加入為 **編輯者（Editor）**。
 3. 若為個人 Gmail 帳號，建議先於該資料夾內由本人帳號上傳一個任意小檔或空檔案並命名為 `即庫系統-資料庫備份.json.gz`，複製其檔案 ID 填入 `/admin` 後台的「指定備份檔案 ID」，即可實現無配額限制的原地自動覆寫備份。
 
+### 7.7 方案 C：雲端 VPS + Caddy 自動 HTTPS + Hardened systemd
+
+儲存庫內建 [deploy/](../deploy) 正式部署套件，支援 **Ubuntu / Debian (`apt-get`)** 與 **Fedora / RHEL (`dnf`)**，將 `server.js` 隔離運行於 `127.0.0.1:3000` 並由 Caddy 自動簽發與續期 Let's Encrypt HTTPS 憑證：
+
+| 檔案 | 用途 |
+| :--- | :--- |
+| [deploy/vps-install.sh](../deploy/vps-install.sh) | 一鍵安裝腳本：安裝 Node.js 22 與 Caddy、建立 `jiku` 系統帳號、部署 `/opt/jiku-system`、寫入 `/etc/jiku-system/jiku-system.env` (`chmod 600`)、配置防火牆開放 `80/443` 並封鎖對外 `3000`、執行 `/api/health` 健康檢查 |
+| [deploy/Caddyfile](../deploy/Caddyfile) | 自動 HTTPS、`request_body { max_size 10MB }`、HSTS 標頭，並為 `/api/events*` SSE 串流獨立停用壓縮 (`encode`) 與緩衝 (`flush_interval -1`、零逾時) |
+| [deploy/jiku-server.service](../deploy/jiku-server.service) | 強化隔離 systemd 服務：`User=jiku`、`MemoryMax=512M`、`ProtectSystem=strict`、`ProtectHome=true`、`ReadWritePaths=/var/lib/jiku-system`、`NoNewPrivileges=true`、`PrivateTmp=true` |
+| [deploy/jiku-system.env.example](../deploy/jiku-system.env.example) | 環境設定範本（`HOST=127.0.0.1`、`VISIONPOS_CORS_ORIGIN`、`VISIONPOS_ALLOW_APK_ORIGIN=true`） |
+
+```bash
+# 1. 先於網域 DNS 設定 A / AAAA 紀錄指向 VPS 公網 IP
+# 2. 在 VPS 執行一鍵部署（未帶 --pin 時自動產生 6 位隨機數字 PIN）
+git clone https://github.com/Sinoro-Code/-.git jiku-src && cd jiku-src
+sudo bash deploy/vps-install.sh --domain jiku.yourdomain.com --pin 123456
+
+# 日常更新與維運（沿用既有 PIN 與環境設定）
+systemctl status jiku-server caddy
+journalctl -u jiku-server -f
+sudo bash /opt/jiku-system/deploy/vps-install.sh --domain jiku.yourdomain.com
+```
+
+### 7.8 Android APK / 單檔版 HTML 遠端伺服器連線同步
+
+[MainActivity.java](../android/src/com/visionpos/edge/MainActivity.java) 透過虛擬來源 `https://visionpos.local` 離線載入 APP，並於 `AndroidBridge` 新增 `SharedPreferences`（`visionpos_sync_prefs`）持久化橋接方法：`getServerUrl()`、`setServerUrl(url)`、`getServerPin()`、`setServerPin(pin)`。
+
+- **預設離線安全**：未設定伺服器網址時維持 100% 離線單機運作，不發出任何背景連線請求。
+- **右上角狀態膠囊與設定視窗**：APK 與單檔版 `即庫系統.html`（`file://`）會在光學取景窗右上角顯示 `離線` / `連線中` / `已連線` 膠囊（一般同源網頁版自動隱藏）。點擊開啟「伺服器連線」彈窗（遵照防誤觸規範，點擊空白背景不關閉，僅能透過 `取消`、`Escape` 或返回手勢關閉）。
+- **連線驗證與同步流程**：
+  1. 輸入網址（如 `https://jiku.yourdomain.com`，亦相容區網 `http://192.168.x.x:3000`）與選填管理員 PIN 碼。
+  2. 儲存前先請求 `GET /api/health`；若有填入 PIN 碼，再透過 `GET /api/admin/auth/status` 攜帶 `X-Admin-Pin` 驗證有效性。
+  3. 驗證通過後寫入 `SharedPreferences` + `localStorage` 備援，立即重送離線待同步佇列（Outbox）、拉取 `/api/state` 合併商品資料、建立 SSE 串流（後台裝置清單顯示為 `Android-APK`），並自動為相對路徑 `/api/media/<hash>.<ext>` 圖片補上遠端網址前綴（畫布特徵萃取同步啟用 `img.crossOrigin = 'anonymous'`）。
+  4. 刪除商品（`DELETE /api/products/:id`）自動攜帶 `X-Admin-Pin`；若回傳 `403` 會提示至連線設定填入正確 PIN 碼。
+  5. 點選「中斷連線」即清除設定、關閉 SSE 並切回離線單機模式。
+
 ---
 
 ## 8. Android APP 視覺引擎與 CI/CD 自動封裝流程
@@ -353,7 +391,7 @@ cd ~/- && git pull && systemctl --user restart jiku-server
   2. 16×16 動態休眠門檻（2.6）：場景靜止時自動降頻至 `2.5 FPS`，節省行動裝置約 90% 電量；App 退至背景滿 10 秒自動釋放相機感光元件。
   3. 離線 MobileNetV2 混合融合：支援離線神經網路向量快取與 Color Guard 顏色雙重驗證閘門。
 - **Android 通用包裝（[MainActivity.java](../android/src/com/visionpos/edge/MainActivity.java) / [AndroidManifest.xml](../android/AndroidManifest.xml)）**：
-  - 支援 Android 5.0 (API 21) 至 Android 15/16+（`targetSdkVersion="34"`），透過虛擬來源 `https://visionpos.local/index.html?v=390` 本地掛載打包網頁，使 WebRTC 相機、手電筒補光與 IndexedDB 100% 離線運作，並於 WebView 停用原生 `setOnLongClickListener(v -> true)` 與 `setLongClickable(false)`，避免長按彈出文字選取浮動工具列或右鍵系統選單。
+  - 支援 Android 5.0 (API 21) 至 Android 15/16+（`targetSdkVersion="34"`），透過虛擬來源 `https://visionpos.local/index.html?v=390` 本地掛載打包網頁，使 WebRTC 相機、手電筒補光與 IndexedDB 100% 離線運作，支援透過 `AndroidBridge` 連線至遠端 HTTPS VPS 或區網伺服器，並於 WebView 停用原生 `setOnLongClickListener(v -> true)` 與 `setLongClickable(false)`，避免長按彈出文字選取浮動工具列或右鍵系統選單。
   - [build-apk.sh](../build-apk.sh) 會自動下載輕量 Android Build-Tools 34 與 Platform 34，使用 `aapt2`、`javac --release 11`、`d8`、`zipalign` 及 `apksigner`（同時啟用 **v1 + v2 + v3** 三重簽章）產出 `即庫系統.apk`。
 - **全系統一致視覺規範（淺色翡翠綠為主、琥珀色為輔，與統一立體箱體品牌 LOGO）**：
   - 全系統（前台 APP、`/admin` 網頁後台、單檔 `即庫系統.html`、`manifest.json`/`icon.svg` 及 Android APK 啟動圖示與 WebView 殼層）統一採用淺玉綠夜明底色（`#F2F8F5`／`hsl(154, 28%, 96%)` 畫布搭配 `#FFFFFF` 純白卡片浮層）為基調，並於 Android 採用 `Theme.DeviceDefault.Light.NoActionBar` 與深色系統列圖示（API 23+／26+ 自動切換 `LIGHT_STATUS_BAR`／`LIGHT_NAVIGATION_BAR`，低版本維持 `#0C885A` 翡翠綠深底以保對比）；品牌 LOGO 統一對齊即庫後台左上角 `.brand-mark`（135° 翡翠綠轉琥珀柔和漸層 `#D6F0E6 → #FAEFD7` 圓角底框、細玉綠邊框 `#B1DACB` 搭配置中翡翠綠 `#0C885A` 3D 立體箱體線框圖示），同步套用於 `public/icon.svg`（網頁與 PWA 圖示）、`build-standalone.js` 內嵌 Data URI favicon、`android/res/drawable/ic_launcher.xml`（API 21–25 向量備援）與 `android/res/drawable-v26/ic_launcher.xml`（API 26–36+ Adaptive Icon 搭配漸層背景 `ic_launcher_background.xml` 與置中安全區前景 `ic_launcher_foreground.xml`，並於 `AndroidManifest.xml` 設定 `android:roundIcon`）；以**翡翠綠（Emerald `hsl(158, 84%, 29%)`）**作為主要結構、焦點外框與庫銷總值視覺重心，搭配**琥珀色（Amber `hsl(34, 92%, 40%)`）**作為分頁指示、成本／價格高亮、即時同步節點與低庫／效期預警輔助色，並保留危險警示紅（`hsl(352, 78%, 48%)`）專責零庫存、已過期、刪除確認與 PIN 驗證錯誤提示；前台底部懸浮功能鍵（`掃描`、`📸 拍照`、`庫存`、`取消`、`存檔`）全面採用統一的霧玉白翡翠綠邊框膠囊樣式。
@@ -362,7 +400,7 @@ cd ~/- && git pull && systemctl --user restart jiku-server
 
 ```bash
 npm run check       # 檢查全部前後端與建置 JS 檔案語法 (node --check)
-npm test            # 執行 4 支測試套件共 47 項自動化測試
+npm test            # 執行 4 支測試套件共 54 項自動化測試
 npm run build:html  # 重新封裝單檔即庫系統.html
 npm run verify      # 依序執行 check + test + build:html 全套驗證
 ```

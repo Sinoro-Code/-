@@ -334,7 +334,12 @@ function createHarness(options = {}) {
     'reg-expiry-group', 'reg-expiry-segments', 'reg-expiry-year', 'reg-expiry-month', 'reg-expiry-day',
     'reg-expiry', 'reg-cost', 'reg-sku', 'reg-barcode', 'reg-category', 'reg-unit', 'reg-location',
     'reg-spec', 'btn-submit-reg', 'btn-reset-reg-form', 'btn-modal-delete',
-    'photo-preview-backdrop', 'btn-close-photo-preview', 'photo-preview-img', 'toast-stack'
+    'photo-preview-backdrop', 'btn-close-photo-preview', 'photo-preview-img',
+    'btn-server-sync', 'hud-sync-dot', 'hud-sync-label',
+    'server-sync-backdrop', 'server-sync-modal', 'server-sync-title', 'server-sync-status',
+    'server-sync-form', 'server-sync-url', 'server-sync-pin', 'server-sync-feedback',
+    'btn-server-sync-cancel', 'btn-server-sync-disconnect', 'btn-server-sync-save',
+    'toast-stack'
   ];
 
   for (const id of knownIds) {
@@ -347,8 +352,14 @@ function createHarness(options = {}) {
       !id.includes('group') &&
       !id.includes('segments')
         ? 'INPUT'
-        : 'DIV';
+        : id === 'server-sync-url' || id === 'server-sync-pin'
+          ? 'INPUT'
+          : 'DIV';
     elements.set(id, createMockElement(id, tag, (focusedEl) => { focusedId = focusedEl.id; }));
+  }
+
+  for (const hiddenId of ['btn-server-sync', 'server-sync-backdrop', 'server-sync-feedback', 'btn-server-sync-disconnect']) {
+    elements.get(hiddenId).classList.add('hidden');
   }
 
   const expiryGroupEl = elements.get('reg-expiry-group');
@@ -657,6 +668,9 @@ function createHarness(options = {}) {
     },
     indexedDB: mockIndexedDB,
     localStorage,
+    URL,
+    EventSource: options.EventSource,
+    VisionPOSAndroid: options.VisionPOSAndroid,
     fetch: options.fetch,
     Image: MockImage,
     location: options.location || { protocol: 'https:', hostname: 'visionpos.local' },
@@ -2029,5 +2043,205 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
       assert.equal(h.getFocusedId(), badFull.focus, `expected focus ${badFull.focus}`);
       assert.equal(h.idbStores.products.size, 0);
     }
+  });
+
+  it('17. Android APK remote server sync modal, PIN auth, outbox replay, SSE, media URL prefixing, and Scheme C deploy assets', async () => {
+    const bridgePrefs = { url: '', pin: '' };
+    const eventSources = [];
+    const fetchCalls = [];
+
+    class MockEventSource {
+      constructor(url) {
+        this.url = url;
+        this.closed = false;
+        this.listeners = new Map();
+        this.onopen = null;
+        this.onerror = null;
+        eventSources.push(this);
+      }
+      addEventListener(type, fn) {
+        if (!this.listeners.has(type)) this.listeners.set(type, []);
+        this.listeners.get(type).push(fn);
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+
+    const remoteProduct = {
+      id: 'srv-prod-1',
+      name: '雲端抹茶拿鐵',
+      price: 85,
+      cost: 35,
+      stock: 12,
+      category: '飲品',
+      thumbnail: '/api/media/abc123.webp',
+      photoSlots: ['/api/media/abc123.webp']
+    };
+
+    const mockFetch = async (url, init = {}) => {
+      const method = String(init.method || 'GET').toUpperCase();
+      const headers = init.headers || {};
+      fetchCalls.push({ url, method, headers, body: init.body });
+
+      if (url === 'https://jiku.example.com/api/health' && method === 'GET') {
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
+      if (url === 'https://jiku.example.com/api/admin/auth/status' && method === 'GET') {
+        const pin = headers['X-Admin-Pin'];
+        const authenticated = pin === '1003';
+        return { ok: true, status: 200, json: async () => ({ ok: true, pinRequired: true, authenticated }) };
+      }
+      if (url === 'https://jiku.example.com/api/products' && method === 'POST') {
+        return { ok: true, status: 201, json: async () => ({ ok: true }) };
+      }
+      if (url === 'https://jiku.example.com/api/state' && method === 'GET') {
+        return { ok: true, status: 200, json: async () => ({ ok: true, products: [remoteProduct] }) };
+      }
+      if (url.startsWith('https://jiku.example.com/api/products/') && method === 'DELETE') {
+        if (headers['X-Admin-Pin'] === '1003') {
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        return { ok: false, status: 403, json: async () => ({ ok: false }) };
+      }
+      return { ok: false, status: 404, json: async () => ({ ok: false }) };
+    };
+
+    const localMap = new Map();
+    localMap.set(
+      'vision_pos_outbox_v1',
+      JSON.stringify([
+        {
+          type: 'upsert_product',
+          payload: { id: 'offline-p1', name: '離線待同步商品', price: 45, stock: 3, cost: 20, category: '食品' }
+        }
+      ])
+    );
+
+    const h = createHarness({
+      withNeuralModel: false,
+      localMap,
+      fetch: mockFetch,
+      EventSource: MockEventSource,
+      VisionPOSAndroid: {
+        getServerUrl: () => bridgePrefs.url,
+        setServerUrl: (v) => { bridgePrefs.url = String(v || ''); },
+        getServerPin: () => bridgePrefs.pin,
+        setServerPin: (v) => { bridgePrefs.pin = String(v || ''); }
+      }
+    });
+
+    await h.boot();
+
+    // 1. Default unconfigured APK stays 100% offline with zero fetch calls and visible HUD sync pill
+    assert.equal(fetchCalls.length, 0);
+    const syncBtn = h.elements.get('btn-server-sync');
+    assert.equal(syncBtn.classList.contains('hidden'), false);
+    assert.equal(syncBtn.classList.contains('state-offline'), true);
+    assert.equal(h.elements.get('hud-sync-label').textContent, '離線');
+
+    // 2. Open modal -> blank backdrop click MUST NOT close modal
+    syncBtn.dispatchEvent({ type: 'click' });
+    const backdrop = h.elements.get('server-sync-backdrop');
+    assert.equal(backdrop.classList.contains('hidden'), false);
+    backdrop.dispatchEvent({ type: 'click', target: backdrop });
+    assert.equal(backdrop.classList.contains('hidden'), false);
+
+    // 3. Invalid URL shows error feedback and does not persist
+    h.elements.get('server-sync-url').value = 'ftp://bad.host';
+    h.elements.get('server-sync-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+    await h.flushMicrotasks(12);
+    assert.equal(h.elements.get('server-sync-feedback').classList.contains('error'), true);
+    assert.equal(bridgePrefs.url, '');
+
+    // 4. Wrong PIN is rejected before saving
+    h.elements.get('server-sync-url').value = 'https://jiku.example.com/admin';
+    h.elements.get('server-sync-pin').value = '9999';
+    h.elements.get('server-sync-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+    await h.flushMicrotasks(16);
+    assert.equal(h.elements.get('server-sync-feedback').classList.contains('error'), true);
+    assert.equal(bridgePrefs.url, '');
+    assert.equal(bridgePrefs.pin, '');
+
+    // 5. Valid HTTPS URL + PIN verifies health & auth, saves prefs, flushes outbox, pulls state, connects SSE
+    h.elements.get('server-sync-url').value = 'https://jiku.example.com/admin';
+    h.elements.get('server-sync-pin').value = '1003';
+    h.elements.get('server-sync-form').dispatchEvent({ type: 'submit', preventDefault() {} });
+    await h.flushMicrotasks(24);
+
+    assert.equal(bridgePrefs.url, 'https://jiku.example.com');
+    assert.equal(bridgePrefs.pin, '1003');
+    assert.equal(backdrop.classList.contains('hidden'), true);
+    assert.equal(syncBtn.classList.contains('state-connected'), true);
+    assert.equal(h.elements.get('hud-sync-label').textContent, '已連線');
+    assert.equal(eventSources.length, 1);
+    assert.equal(eventSources[0].url, 'https://jiku.example.com/api/events?deviceType=Android-APK');
+
+    // Outbox replayed & emptied
+    assert.ok(fetchCalls.some((c) => c.url === 'https://jiku.example.com/api/products' && c.method === 'POST'));
+    assert.equal(JSON.parse(h.localMap.get('vision_pos_outbox_v1') || '[]').length, 0);
+
+    // Relative /api/media/ image URL is prefixed with remote VPS origin in inventory card HTML
+    const listHtml = h.elements.get('inventory-cards-list').innerHTML;
+    assert.ok(
+      listHtml.includes('https://jiku.example.com/api/media/abc123.webp'),
+      `expected prefixed media URL in inventory list HTML: ${listHtml}`
+    );
+
+    // 6. Deleting a synced product sends DELETE with X-Admin-Pin header
+    h.elements.get('tab-btn-register').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(6);
+    h.elements.get('inventory-cards-list').dispatchEvent({
+      type: 'mousedown',
+      button: 0,
+      clientX: 10,
+      clientY: 10,
+      target: {
+        dataset: { productId: 'srv-prod-1' },
+        getAttribute: (k) => (k === 'data-product-id' ? 'srv-prod-1' : null),
+        parentNode: null
+      }
+    });
+    await h.runMatchingTimers((t) => t.delay === 500);
+    h.elements.get('btn-ctx-delete').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(6);
+    h.elements.get('btn-confirm-delete').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(16);
+
+    const deleteCall = fetchCalls.find(
+      (c) => c.url === 'https://jiku.example.com/api/products/srv-prod-1' && c.method === 'DELETE'
+    );
+    assert.ok(deleteCall, 'expected remote DELETE request');
+    assert.equal(deleteCall.headers['X-Admin-Pin'], '1003');
+
+    // 7. Disconnect clears prefs, closes SSE, and reverts pill to offline
+    syncBtn.dispatchEvent({ type: 'click' });
+    h.elements.get('btn-server-sync-disconnect').dispatchEvent({ type: 'click' });
+    await h.flushMicrotasks(8);
+    assert.equal(bridgePrefs.url, '');
+    assert.equal(bridgePrefs.pin, '');
+    assert.equal(eventSources[0].closed, true);
+    assert.equal(syncBtn.classList.contains('state-offline'), true);
+    assert.equal(h.elements.get('hud-sync-label').textContent, '離線');
+
+    // 8. Static integrity checks for AndroidBridge methods and Scheme C VPS deploy assets
+    const repoRoot = path.join(__dirname, '..');
+    const javaSrc = fs.readFileSync(path.join(repoRoot, 'android/src/com/visionpos/edge/MainActivity.java'), 'utf8');
+    for (const marker of ['visionpos_sync_prefs', 'getServerUrl()', 'setServerUrl(', 'getServerPin()', 'setServerPin(']) {
+      assert.ok(javaSrc.includes(marker), `MainActivity.java missing ${marker}`);
+    }
+    const caddyfile = fs.readFileSync(path.join(repoRoot, 'deploy/Caddyfile'), 'utf8');
+    assert.ok(caddyfile.includes('handle /api/events*'));
+    assert.ok(caddyfile.includes('flush_interval -1'));
+    assert.ok(caddyfile.includes('max_size 10MB'));
+
+    const unitFile = fs.readFileSync(path.join(repoRoot, 'deploy/jiku-server.service'), 'utf8');
+    assert.ok(unitFile.includes('ProtectSystem=strict'));
+    assert.ok(unitFile.includes('MemoryMax=512M'));
+    assert.ok(unitFile.includes('NoNewPrivileges=true'));
+
+    const installScript = fs.readFileSync(path.join(repoRoot, 'deploy/vps-install.sh'), 'utf8');
+    assert.ok(installScript.includes('VISIONPOS_ALLOW_APK_ORIGIN=true'));
+    assert.ok(installScript.includes('/api/health'));
   });
 });

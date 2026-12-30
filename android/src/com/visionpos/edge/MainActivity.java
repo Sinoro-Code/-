@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
@@ -58,6 +59,7 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA_PERMISSION = 1001;
     private static final int REQ_FILE_CHOOSER = 1002;
     private static final String APP_URL = "https://visionpos.local/index.html?v=390";
+    private static final String SYNC_PREFS_NAME = "visionpos_sync_prefs";
 
     private WebView webView;
     private PermissionRequest pendingWebPermission;
@@ -587,6 +589,46 @@ public class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this, "匯出失敗: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public String getServerUrl() {
+            try {
+                SharedPreferences prefs = getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE);
+                return prefs.getString("server_url", "");
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void setServerUrl(final String url) {
+            try {
+                SharedPreferences prefs = getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE);
+                String cleaned = url != null ? url.trim() : "";
+                prefs.edit().putString("server_url", cleaned).apply();
+            } catch (Exception ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public String getServerPin() {
+            try {
+                SharedPreferences prefs = getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE);
+                return prefs.getString("server_pin", "");
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void setServerPin(final String pin) {
+            try {
+                SharedPreferences prefs = getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE);
+                String cleaned = pin != null ? pin.trim() : "";
+                prefs.edit().putString("server_pin", cleaned).apply();
+            } catch (Exception ignored) {
+            }
         }
     }
 }

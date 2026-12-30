@@ -126,6 +126,10 @@
       'reg-spec', 'btn-submit-reg', 'btn-reset-reg-form', 'btn-modal-delete',
       'photo-preview-backdrop', 'btn-close-photo-preview',
       'photo-preview-img',
+      'btn-server-sync', 'hud-sync-dot', 'hud-sync-label',
+      'server-sync-backdrop', 'server-sync-modal', 'server-sync-title', 'server-sync-status',
+      'server-sync-form', 'server-sync-url', 'server-sync-pin', 'server-sync-feedback',
+      'btn-server-sync-cancel', 'btn-server-sync-disconnect', 'btn-server-sync-save',
       'toast-stack'
     ];
     for (var i = 0; i < ids.length; i++) {
@@ -193,6 +197,312 @@
       .replace(/'/g, '&#39;');
   }
 
+  var REMOTE_SERVER_STORAGE_KEY = 'visionpos_remote_server_v1';
+  var remoteServerConfig = {
+    url: '',
+    pin: '',
+    state: 'offline'
+  };
+
+  function isSameOriginServer() {
+    var proto = window.location && window.location.protocol;
+    var host = window.location && window.location.hostname;
+    return (proto === 'http:' || proto === 'https:') && host !== 'visionpos.local';
+  }
+
+  function isStandaloneOrApkRuntime() {
+    var proto = window.location && window.location.protocol;
+    var host = window.location && window.location.hostname;
+    return (
+      proto === 'file:' ||
+      host === 'visionpos.local' ||
+      Boolean(window.VisionPOSAndroid && typeof window.VisionPOSAndroid.getServerUrl === 'function')
+    );
+  }
+
+  function normalizeRemoteServerUrl(raw) {
+    var text = String(raw || '').trim();
+    if (!text) return '';
+    var candidate = text;
+    if (!/^https?:\/\//i.test(candidate)) {
+      if (/^(localhost|127\.0\.0\.1|\d{1,3}(?:\.\d{1,3}){3})(:\d+)?(\/|$)/i.test(candidate)) {
+        candidate = 'http://' + candidate;
+      } else {
+        candidate = 'https://' + candidate;
+      }
+    }
+    try {
+      if (typeof URL === 'function') {
+        var parsed = new URL(candidate);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+        if (!parsed.host) return '';
+        return parsed.protocol + '//' + parsed.host;
+      }
+    } catch (_) {
+      return '';
+    }
+    var m = candidate.match(/^(https?:\/\/[^\/\s?#]+)/i);
+    return m ? m[1] : '';
+  }
+
+  function getRemoteServerBase() {
+    if (isSameOriginServer()) return '';
+    return remoteServerConfig.url || '';
+  }
+
+  function isServerSyncEnabled() {
+    return isSameOriginServer() || Boolean(remoteServerConfig.url);
+  }
+
+  function buildApiUrl(path) {
+    var p = String(path || '');
+    if (/^https?:\/\//i.test(p)) return p;
+    var normalized = p.charAt(0) === '/' ? p : '/' + p;
+    var base = getRemoteServerBase();
+    return base ? base + normalized : normalized;
+  }
+
+  function buildApiHeaders(baseHeaders, includeAdminPin) {
+    var headers = {};
+    if (baseHeaders && typeof baseHeaders === 'object') {
+      for (var k in baseHeaders) {
+        if (Object.prototype.hasOwnProperty.call(baseHeaders, k)) {
+          headers[k] = baseHeaders[k];
+        }
+      }
+    }
+    if (includeAdminPin && remoteServerConfig.pin) {
+      headers['X-Admin-Pin'] = remoteServerConfig.pin;
+    }
+    return headers;
+  }
+
+  function loadRemoteServerConfig() {
+    var url = '';
+    var pin = '';
+    if (window.VisionPOSAndroid && typeof window.VisionPOSAndroid.getServerUrl === 'function') {
+      try {
+        url = String(window.VisionPOSAndroid.getServerUrl() || '');
+      } catch (_) {}
+    }
+    if (window.VisionPOSAndroid && typeof window.VisionPOSAndroid.getServerPin === 'function') {
+      try {
+        pin = String(window.VisionPOSAndroid.getServerPin() || '');
+      } catch (_) {}
+    }
+    if (!url) {
+      try {
+        var raw = localStorage.getItem(REMOTE_SERVER_STORAGE_KEY);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            if (typeof parsed.url === 'string') url = parsed.url;
+            if (!pin && typeof parsed.pin === 'string') pin = parsed.pin;
+          }
+        }
+      } catch (_) {}
+    }
+    remoteServerConfig.url = normalizeRemoteServerUrl(url);
+    remoteServerConfig.pin = String(pin || '').trim();
+    remoteServerConfig.state = 'offline';
+    return remoteServerConfig;
+  }
+
+  function saveRemoteServerConfig(url, pin) {
+    var cleanUrl = normalizeRemoteServerUrl(url);
+    var cleanPin = cleanUrl ? String(pin || '').trim() : '';
+    remoteServerConfig.url = cleanUrl;
+    remoteServerConfig.pin = cleanPin;
+    if (window.VisionPOSAndroid && typeof window.VisionPOSAndroid.setServerUrl === 'function') {
+      try {
+        window.VisionPOSAndroid.setServerUrl(cleanUrl);
+      } catch (_) {}
+    }
+    if (window.VisionPOSAndroid && typeof window.VisionPOSAndroid.setServerPin === 'function') {
+      try {
+        window.VisionPOSAndroid.setServerPin(cleanPin);
+      } catch (_) {}
+    }
+    try {
+      if (cleanUrl) {
+        localStorage.setItem(REMOTE_SERVER_STORAGE_KEY, JSON.stringify({ url: cleanUrl, pin: cleanPin }));
+      } else {
+        localStorage.removeItem(REMOTE_SERVER_STORAGE_KEY);
+      }
+    } catch (_) {}
+    return remoteServerConfig;
+  }
+
+  function updateRemoteSyncBadge(statusOverride) {
+    if (statusOverride === 'connected' || statusOverride === 'connecting' || statusOverride === 'offline') {
+      remoteServerConfig.state = statusOverride;
+    }
+    var btn = el['btn-server-sync'];
+    var label = el['hud-sync-label'];
+    var statusEl = el['server-sync-status'];
+    var disconnectBtn = el['btn-server-sync-disconnect'];
+
+    if (disconnectBtn) {
+      if (remoteServerConfig.url) {
+        disconnectBtn.classList.remove('hidden');
+      } else {
+        disconnectBtn.classList.add('hidden');
+      }
+    }
+
+    if (statusEl) {
+      if (!remoteServerConfig.url) {
+        statusEl.textContent = '目前為離線單機模式';
+      } else if (remoteServerConfig.state === 'connecting') {
+        statusEl.textContent = '正在連線至 ' + remoteServerConfig.url + '...';
+      } else if (remoteServerConfig.state === 'connected') {
+        statusEl.textContent = '已連線至 ' + remoteServerConfig.url;
+      } else {
+        statusEl.textContent = '已設定但暫時無法連線：' + remoteServerConfig.url;
+      }
+    }
+
+    if (!btn) return;
+    if (!isStandaloneOrApkRuntime()) {
+      btn.classList.add('hidden');
+      return;
+    }
+    btn.classList.remove('hidden');
+    btn.classList.remove('state-connected', 'state-connecting', 'state-offline');
+    if (remoteServerConfig.state === 'connecting') {
+      btn.classList.add('state-connecting');
+      if (label) label.textContent = '連線中';
+    } else if (remoteServerConfig.url && remoteServerConfig.state === 'connected') {
+      btn.classList.add('state-connected');
+      if (label) label.textContent = '已連線';
+    } else if (remoteServerConfig.url) {
+      btn.classList.add('state-offline');
+      if (label) label.textContent = '未連線';
+    } else {
+      btn.classList.add('state-offline');
+      if (label) label.textContent = '離線';
+    }
+  }
+
+  function setServerSyncFeedback(message, kind) {
+    var fb = el['server-sync-feedback'];
+    if (!fb) return;
+    fb.classList.remove('error', 'ok');
+    if (!message) {
+      fb.textContent = '';
+      fb.classList.add('hidden');
+      return;
+    }
+    fb.textContent = message;
+    fb.classList.add(kind === 'ok' ? 'ok' : 'error');
+    fb.classList.remove('hidden');
+  }
+
+  function openServerSyncModal() {
+    if (!el['server-sync-backdrop']) return;
+    if (el['server-sync-url']) el['server-sync-url'].value = remoteServerConfig.url || '';
+    if (el['server-sync-pin']) el['server-sync-pin'].value = remoteServerConfig.pin || '';
+    setServerSyncFeedback('', 'ok');
+    updateRemoteSyncBadge();
+    el['server-sync-backdrop'].classList.remove('hidden');
+    if (el['server-sync-url'] && typeof el['server-sync-url'].focus === 'function') {
+      try {
+        el['server-sync-url'].focus();
+      } catch (_) {}
+    }
+  }
+
+  function closeServerSyncModal() {
+    if (el['server-sync-backdrop']) {
+      el['server-sync-backdrop'].classList.add('hidden');
+    }
+    setServerSyncFeedback('', 'ok');
+  }
+
+  async function handleServerSyncSubmit(ev) {
+    if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+    var rawUrl = el['server-sync-url'] ? el['server-sync-url'].value : '';
+    var rawPin = el['server-sync-pin'] ? String(el['server-sync-pin'].value || '').trim() : '';
+    var normalizedUrl = normalizeRemoteServerUrl(rawUrl);
+    if (!normalizedUrl) {
+      setServerSyncFeedback('請輸入有效的伺服器網址（例如 https://jiku.yourdomain.com）', 'error');
+      return;
+    }
+
+    var saveBtn = el['btn-server-sync-save'];
+    if (saveBtn) saveBtn.disabled = true;
+    var prevUrl = remoteServerConfig.url;
+    var prevState = remoteServerConfig.state;
+    setServerSyncFeedback('正在測試連線...', 'ok');
+    updateRemoteSyncBadge('connecting');
+
+    try {
+      var healthRes = await fetch(normalizedUrl + '/api/health', { method: 'GET' });
+      if (!healthRes || !healthRes.ok) {
+        throw new Error('health_failed');
+      }
+      var healthData = await healthRes.json();
+      if (!healthData || healthData.ok !== true) {
+        throw new Error('health_invalid');
+      }
+
+      if (rawPin) {
+        var authRes = await fetch(normalizedUrl + '/api/admin/auth/status', {
+          method: 'GET',
+          headers: { 'X-Admin-Pin': rawPin }
+        });
+        if (authRes && authRes.ok) {
+          var authData = await authRes.json();
+          if (authData && authData.pinRequired && !authData.authenticated) {
+            updateRemoteSyncBadge(prevUrl ? prevState : 'offline');
+            setServerSyncFeedback('管理員 PIN 碼不正確，請重新確認', 'error');
+            return;
+          }
+        }
+      }
+
+      saveRemoteServerConfig(normalizedUrl, rawPin);
+      if (el['server-sync-url']) el['server-sync-url'].value = normalizedUrl;
+      await flushOutboxToServer();
+      try {
+        var stateRes = await fetch(buildApiUrl('/api/state'));
+        if (stateRes && stateRes.ok) {
+          var stateData = await stateRes.json();
+          if (stateData && Array.isArray(stateData.products)) {
+            mergeServerProducts(stateData.products);
+            normalizeLoadedProducts();
+            saveToLocalStorage();
+            updateCatalogBadge();
+            invalidateRecognitionUICache();
+            renderInventoryCardsList(true);
+          }
+        }
+      } catch (_) {}
+
+      connectSSE();
+      updateRemoteSyncBadge('connected');
+      closeServerSyncModal();
+      showToast('已連線並同步雲端資料', 'ok');
+    } catch (_) {
+      updateRemoteSyncBadge(prevUrl ? 'offline' : 'offline');
+      setServerSyncFeedback('無法連線至伺服器，請確認網址、HTTPS 憑證與網路狀態', 'error');
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+
+  function handleServerSyncDisconnect() {
+    closeActiveSSE();
+    saveRemoteServerConfig('', '');
+    updateRemoteSyncBadge('offline');
+    if (el['server-sync-url']) el['server-sync-url'].value = '';
+    if (el['server-sync-pin']) el['server-sync-pin'].value = '';
+    invalidateRecognitionUICache();
+    renderInventoryCardsList(true);
+    closeServerSyncModal();
+    showToast('已中斷連線，切換回離線單機模式', 'warn');
+  }
+
   function sanitizeImageSrc(url, fallback) {
     var fb = fallback !== undefined ? fallback : EMPTY_THUMB_DATA_URI;
     if (!url || typeof url !== 'string') return fb;
@@ -205,7 +515,8 @@
       return trimmed;
     }
     if (trimmed.charAt(0) === '/' && trimmed.charAt(1) !== '/') {
-      return trimmed;
+      var remoteBase = getRemoteServerBase();
+      return remoteBase ? remoteBase + trimmed : trimmed;
     }
     return fb;
   }
@@ -239,7 +550,7 @@
         ].join(':')
       );
     }
-    var nextKey = keyParts.join('|');
+    var nextKey = getRemoteServerBase() + '||' + keyParts.join('|');
     if (!force && hasRenderedInventoryOnce && !inventoryListDirty && lastInventoryRenderKey === nextKey) {
       return;
     }
@@ -690,7 +1001,7 @@
 
   var isFlushingOutbox = false;
   async function flushOutboxToServer() {
-    if (isFlushingOutbox) return;
+    if (isFlushingOutbox || !isServerSyncEnabled()) return;
     isFlushingOutbox = true;
     try {
       var queue = getOutboxQueue();
@@ -706,24 +1017,29 @@
         var item = queue[i];
         try {
           if (item.type === 'upsert_product') {
-            var r1 = await fetch('/api/products', {
+            var r1 = await fetch(buildApiUrl('/api/products'), {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: buildApiHeaders({ 'Content-Type': 'application/json' }, false),
               body: JSON.stringify(item.payload)
             });
             if (!r1.ok && r1.status >= 500) remaining.push(item);
           } else if (item.type === 'patch_product') {
-            var r2 = await fetch('/api/products/' + encodeURIComponent(item.id), {
+            var r2 = await fetch(buildApiUrl('/api/products/' + encodeURIComponent(item.id)), {
               method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
+              headers: buildApiHeaders({ 'Content-Type': 'application/json' }, false),
               body: JSON.stringify(item.payload)
             });
             if (!r2.ok && r2.status >= 500) remaining.push(item);
           } else if (item.type === 'delete_product') {
-            var r3 = await fetch('/api/products/' + encodeURIComponent(item.id), {
-              method: 'DELETE'
+            var r3 = await fetch(buildApiUrl('/api/products/' + encodeURIComponent(item.id)), {
+              method: 'DELETE',
+              headers: buildApiHeaders({}, true)
             });
-            if (!r3.ok && r3.status >= 500) remaining.push(item);
+            if (r3.status === 403) {
+              showToast('需要正確的管理員 PIN 碼才能從伺服器刪除商品', 'warn');
+            } else if (!r3.ok && r3.status >= 500) {
+              remaining.push(item);
+            }
           }
         } catch (_) {
           remaining.push(item);
@@ -945,14 +1261,14 @@
     }
     normalizeLoadedProducts();
 
-    var isRemoteServerOrigin =
-      (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
-      window.location.hostname !== 'visionpos.local';
+    loadRemoteServerConfig();
+    updateRemoteSyncBadge();
 
-    if (isRemoteServerOrigin) {
+    if (isServerSyncEnabled()) {
       try {
+        updateRemoteSyncBadge('connecting');
         await flushOutboxToServer();
-        var res = await fetch('/api/state');
+        var res = await fetch(buildApiUrl('/api/state'));
         if (res.ok) {
           var data = await res.json();
           if (Array.isArray(data.products)) {
@@ -960,9 +1276,14 @@
             normalizeLoadedProducts();
             saveToLocalStorage();
           }
+          updateRemoteSyncBadge('connected');
           connectSSE();
+        } else {
+          updateRemoteSyncBadge('offline');
         }
-      } catch (_) {}
+      } catch (_) {
+        updateRemoteSyncBadge('offline');
+      }
     }
 
     updateCatalogBadge();
@@ -997,18 +1318,24 @@
 
   function connectSSE() {
     closeActiveSSE();
-    if (typeof EventSource === 'undefined') return;
+    if (!isServerSyncEnabled() || typeof EventSource === 'undefined') return;
     try {
-      var devType = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'Merchant-Mobile' : 'Merchant-Terminal';
-      var es = new EventSource('/api/events?deviceType=' + encodeURIComponent(devType));
+      var devType = window.VisionPOSAndroid
+        ? 'Android-APK'
+        : /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)
+          ? 'Merchant-Mobile'
+          : 'Merchant-Terminal';
+      var es = new EventSource(buildApiUrl('/api/events?deviceType=' + encodeURIComponent(devType)));
       activeEventSource = es;
 
       es.onopen = function () {
         sseBackoffMs = 2000;
+        updateRemoteSyncBadge('connected');
       };
 
       es.addEventListener('init', async function (e) {
         sseBackoffMs = 2000;
+        updateRemoteSyncBadge('connected');
         await flushOutboxToServer();
         var msg = JSON.parse(e.data);
         var payload = msg.payload || {};
@@ -1077,18 +1404,20 @@
           es.close();
         } catch (_) {}
         activeEventSource = null;
-        if (document.hidden || sseReconnectTimer) return;
+        updateRemoteSyncBadge('offline');
+        if (document.hidden || sseReconnectTimer || !isServerSyncEnabled()) return;
         var waitMs = sseBackoffMs;
         sseBackoffMs = Math.min(30000, Math.round(sseBackoffMs * 1.8));
         sseReconnectTimer = setTimeout(function () {
           sseReconnectTimer = null;
-          if (!document.hidden) {
+          if (!document.hidden && isServerSyncEnabled()) {
             connectSSE();
           }
         }, waitMs);
       };
     } catch (_) {
       activeEventSource = null;
+      updateRemoteSyncBadge('offline');
     }
   }
 
@@ -2911,15 +3240,11 @@
     notifyPeers(savedProduct);
 
     // Async persist to server (or Offline Outbox if offline / standalone APK)
-    var isRemoteServerOrigin =
-      (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
-      window.location.hostname !== 'visionpos.local';
-
-    if (isRemoteServerOrigin) {
+    if (isServerSyncEnabled()) {
       try {
-        var res = await fetch('/api/products', {
+        var res = await fetch(buildApiUrl('/api/products'), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildApiHeaders({ 'Content-Type': 'application/json' }, false),
           body: JSON.stringify(savedProduct)
         });
         if (res.ok) {
@@ -3285,15 +3610,15 @@
       renderInventoryCardsList();
     }
 
-    var isRemoteServerOrigin =
-      (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
-      window.location.hostname !== 'visionpos.local';
-    if (isRemoteServerOrigin) {
+    if (isServerSyncEnabled()) {
       try {
-        var r = await fetch('/api/products/' + encodeURIComponent(deletedId), {
-          method: 'DELETE'
+        var r = await fetch(buildApiUrl('/api/products/' + encodeURIComponent(deletedId)), {
+          method: 'DELETE',
+          headers: buildApiHeaders({}, true)
         });
-        if (!r.ok && r.status >= 500) {
+        if (r.status === 403) {
+          showToast('需要管理員 PIN 碼才能刪除伺服器端商品，請先於右上角連線設定填入 PIN 碼', 'warn');
+        } else if (!r.ok && r.status >= 500) {
           enqueueOutbox({ type: 'delete_product', id: deletedId });
         }
       } catch (_) {
@@ -3425,6 +3750,12 @@
       if (
         el['delete-confirm-backdrop'] &&
         !el['delete-confirm-backdrop'].classList.contains('hidden')
+      ) {
+        return false;
+      }
+      if (
+        el['server-sync-backdrop'] &&
+        !el['server-sync-backdrop'].classList.contains('hidden')
       ) {
         return false;
       }
@@ -3800,6 +4131,26 @@
 
   function setupEvents() {
     setupInteractionGuards();
+    if (el['btn-server-sync']) {
+      el['btn-server-sync'].addEventListener('click', function () {
+        openServerSyncModal();
+      });
+    }
+    if (el['btn-server-sync-cancel']) {
+      el['btn-server-sync-cancel'].addEventListener('click', function () {
+        closeServerSyncModal();
+      });
+    }
+    if (el['btn-server-sync-disconnect']) {
+      el['btn-server-sync-disconnect'].addEventListener('click', function () {
+        handleServerSyncDisconnect();
+      });
+    }
+    if (el['server-sync-form']) {
+      el['server-sync-form'].addEventListener('submit', function (ev) {
+        handleServerSyncSubmit(ev);
+      });
+    }
     window.__resumeLiveCamera = function () {
       if (!state.mediaStream) {
         startWebcamStream(true);
@@ -3902,6 +4253,10 @@
     //    - Edit Page (form): 左下角「取消」 & 右下角「存檔」 (Revealed after scrolling to bottom)
     //    - 4-Edge Inward Swipe from any outer screen edge -> return to previous page (no-op if none)
     function navigateBack() {
+      if (el['server-sync-backdrop'] && !el['server-sync-backdrop'].classList.contains('hidden')) {
+        closeServerSyncModal();
+        return true;
+      }
       if (el['photo-preview-backdrop'] && !el['photo-preview-backdrop'].classList.contains('hidden')) {
         el['photo-preview-backdrop'].classList.add('hidden');
         if (el['photo-preview-img']) el['photo-preview-img'].src = '';
@@ -4351,6 +4706,15 @@
     var hidBuffer = '';
     var hidLastKeyTime = 0;
     window.addEventListener('keydown', function (e) {
+      if (
+        e.key === 'Escape' &&
+        el['server-sync-backdrop'] &&
+        !el['server-sync-backdrop'].classList.contains('hidden')
+      ) {
+        e.preventDefault();
+        closeServerSyncModal();
+        return;
+      }
       var activeTag = document.activeElement ? document.activeElement.tagName : '';
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
 
@@ -4431,10 +4795,7 @@
     // 9. Automatic Offline Outbox Replay, SSE Reconnect & Deferred Neural Init on Network Recovery
     window.addEventListener('online', function () {
       flushOutboxToServer();
-      var isRemoteOrigin =
-        (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
-        window.location.hostname !== 'visionpos.local';
-      if (isRemoteOrigin && !activeEventSource) {
+      if (isServerSyncEnabled() && !activeEventSource) {
         connectSSE();
       }
       if (typeof VisionEngine.isNeuralReady === 'function' && !VisionEngine.isNeuralReady()) {
@@ -4481,10 +4842,7 @@
           state.autoPausedWebcamInBg = false;
           await startWebcamStream(true);
         }
-        var isRemoteOriginFg =
-          (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
-          window.location.hostname !== 'visionpos.local';
-        if (isRemoteOriginFg && !activeEventSource) {
+        if (isServerSyncEnabled() && !activeEventSource) {
           connectSSE();
         }
         VisionEngine.resetMotionGate();
@@ -4509,15 +4867,23 @@
     }
   }
 
+  function isValidImageFeatureSource(src) {
+    if (!src || typeof src !== 'string' || src === EMPTY_THUMB_DATA_URI) return false;
+    if (/^data:image\//i.test(src)) return src.length >= 64;
+    if (src.indexOf('/api/media/') === 0 || /^https?:\/\//i.test(src)) return true;
+    return src.length >= 64;
+  }
+
   function extractCcvdFromDataUrl(srcUrl) {
-    if (!srcUrl || typeof srcUrl !== 'string' || srcUrl === EMPTY_THUMB_DATA_URI || srcUrl.length < 64) {
+    var resolvedSrc = sanitizeImageSrc(srcUrl, '');
+    if (!isValidImageFeatureSource(resolvedSrc)) {
       return Promise.resolve(null);
     }
     if (typeof Image === 'undefined') {
       if (typeof VisionEngine.extractDescriptorsFromThumbnail === 'function') {
         return new Promise(function (resolve) {
           try {
-            VisionEngine.extractDescriptorsFromThumbnail(srcUrl, function (newDescs) {
+            VisionEngine.extractDescriptorsFromThumbnail(resolvedSrc, function (newDescs) {
               resolve(Array.isArray(newDescs) && newDescs.length > 0 ? newDescs : null);
             });
           } catch (_) {
@@ -4530,6 +4896,9 @@
     return new Promise(function (resolve) {
       try {
         var img = new Image();
+        if (/^https?:\/\//i.test(resolvedSrc)) {
+          img.crossOrigin = 'anonymous';
+        }
         img.onload = function () {
           try {
             var w = img.naturalWidth || img.width || 0;
@@ -4552,7 +4921,7 @@
         img.onerror = function () {
           resolve(null);
         };
-        img.src = srcUrl;
+        img.src = resolvedSrc;
       } catch (_) {
         resolve(null);
       }
@@ -4580,16 +4949,14 @@
           var inlineFull = Array.isArray(prod.photoFullSlots) ? prod.photoFullSlots[s] : null;
           var thumbSrc = Array.isArray(prod.photoSlots) ? prod.photoSlots[s] : null;
           var picked = idbFull || inlineFull || thumbSrc || null;
-          if (typeof picked === 'string' && picked !== EMPTY_THUMB_DATA_URI && picked.length >= 64) {
+          if (isValidImageFeatureSource(picked)) {
             slotSources[s] = picked;
             anySlotSource = true;
           }
         }
         if (
           !anySlotSource &&
-          typeof prod.thumbnail === 'string' &&
-          prod.thumbnail !== EMPTY_THUMB_DATA_URI &&
-          prod.thumbnail.length >= 64
+          isValidImageFeatureSource(prod.thumbnail)
         ) {
           slotSources[0] = prod.thumbnail;
           anySlotSource = true;
@@ -4662,16 +5029,14 @@
             var fullSrc = Array.isArray(prod.photoFullSlots) ? prod.photoFullSlots[s] : null;
             var thumbSrc = Array.isArray(prod.photoSlots) ? prod.photoSlots[s] : null;
             var picked = idbFull || fullSrc || thumbSrc || null;
-            if (typeof picked === 'string' && picked !== EMPTY_THUMB_DATA_URI && picked.length >= 64) {
+            if (isValidImageFeatureSource(picked)) {
               slotSources[s] = picked;
               anySlotSource = true;
             }
           }
           if (
             !anySlotSource &&
-            typeof prod.thumbnail === 'string' &&
-            prod.thumbnail !== EMPTY_THUMB_DATA_URI &&
-            prod.thumbnail.length >= 64
+            isValidImageFeatureSource(prod.thumbnail)
           ) {
             slotSources[0] = prod.thumbnail;
           }
@@ -4680,7 +5045,7 @@
           var newPhotoNeuralSlots = createEmptyPhotoSlots();
           for (var u = 0; u < REG_PHOTO_SLOT_COUNT; u++) {
             if (!slotSources[u]) continue;
-            var nVec = await VisionEngine.extractNeuralFromDataUrl(slotSources[u]);
+            var nVec = await VisionEngine.extractNeuralFromDataUrl(sanitizeImageSrc(slotSources[u], ''));
             if (nVec) {
               extractedNeural.push(nVec);
               newPhotoNeuralSlots[u] = nVec;

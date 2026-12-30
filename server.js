@@ -33,6 +33,7 @@ const csvUtils = require('./lib/csv-utils');
 const { GDriveSync } = require('./lib/gdrive-sync');
 
 const APP_VERSION = '3.9.0';
+const HOST = process.env.HOST || '0.0.0.0';
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_DIR = process.env.VISIONPOS_DATA_DIR || path.join(__dirname, 'data');
@@ -46,8 +47,35 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer'
 };
 
-function getCorsOrigin() {
-  return process.env.VISIONPOS_CORS_ORIGIN || '*';
+const DEFAULT_APK_ORIGIN = 'https://visionpos.local';
+
+function getAllowedCorsOrigins() {
+  const raw = String(process.env.VISIONPOS_CORS_ORIGIN || '').trim();
+  if (!raw || raw === '*') {
+    return ['*'];
+  }
+  const origins = raw
+    .split(',')
+    .map((item) => item.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  if (process.env.VISIONPOS_ALLOW_APK_ORIGIN !== 'false' && !origins.includes(DEFAULT_APK_ORIGIN)) {
+    origins.push(DEFAULT_APK_ORIGIN);
+  }
+  return origins;
+}
+
+function getCorsOrigin(req) {
+  const allowed = getAllowedCorsOrigins();
+  if (allowed.includes('*')) {
+    return '*';
+  }
+  const reqOrigin = req && req.headers && typeof req.headers.origin === 'string'
+    ? req.headers.origin.trim().replace(/\/+$/, '')
+    : '';
+  if (reqOrigin && allowed.includes(reqOrigin)) {
+    return reqOrigin;
+  }
+  return allowed[0] || '*';
 }
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -326,8 +354,8 @@ function sendJSON(res, statusCode, data, extraHeaders = null, cacheState = null)
     ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Vary': 'Accept-Encoding',
-    'Access-Control-Allow-Origin': getCorsOrigin(),
+    'Vary': 'Origin, Accept-Encoding',
+    'Access-Control-Allow-Origin': getCorsOrigin(res.req),
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Pin',
     ...(extraHeaders || {})
@@ -367,9 +395,9 @@ function sendCachedJsonEntry(req, res, entry, cacheHit) {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-cache',
     'ETag': entry.etag,
-    'Vary': 'Accept-Encoding',
+    'Vary': 'Origin, Accept-Encoding',
     'X-Cache': cacheHit ? 'HIT' : 'MISS',
-    'Access-Control-Allow-Origin': getCorsOrigin(),
+    'Access-Control-Allow-Origin': getCorsOrigin(req),
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Pin'
   };
@@ -459,7 +487,8 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       ...SECURITY_HEADERS,
-      'Access-Control-Allow-Origin': getCorsOrigin(),
+      'Vary': 'Origin',
+      'Access-Control-Allow-Origin': getCorsOrigin(req),
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Pin'
     });
@@ -484,7 +513,8 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-cache, no-transform',
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',
-      'Access-Control-Allow-Origin': getCorsOrigin()
+      'Vary': 'Origin',
+      'Access-Control-Allow-Origin': getCorsOrigin(req)
     });
 
     store.deviceNodes[deviceId] = {
@@ -1087,7 +1117,8 @@ const server = http.createServer(async (req, res) => {
       'Content-Disposition': `attachment; filename="jiku-backup-${getLocalDayKey()}.json"`,
       'Content-Length': buf.length,
       'Cache-Control': 'no-store',
-      'Access-Control-Allow-Origin': getCorsOrigin()
+      'Vary': 'Origin',
+      'Access-Control-Allow-Origin': getCorsOrigin(req)
     };
     recordRequestTiming(req, headers);
     res.writeHead(200, headers);
@@ -1185,7 +1216,8 @@ const server = http.createServer(async (req, res) => {
         'Content-Length': stats.size,
         'Cache-Control': 'public, max-age=31536000, immutable',
         ETag: etag,
-        'Access-Control-Allow-Origin': getCorsOrigin()
+        'Vary': 'Origin',
+        'Access-Control-Allow-Origin': getCorsOrigin(req)
       };
       if (req.headers['if-none-match'] === etag) {
         recordRequestTiming(req, headers, 'hit');
@@ -1905,9 +1937,10 @@ if (require.main === module) {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[VisionPOS] Ultra-Low-Latency Edge Server running on http://localhost:${PORT}`);
-    console.log(`[VisionPOS] Web Admin Console available at http://localhost:${PORT}/admin`);
+  server.listen(PORT, HOST, () => {
+    const displayHost = HOST === '0.0.0.0' ? 'localhost' : HOST;
+    console.log(`[VisionPOS] Ultra-Low-Latency Edge Server running on http://${displayHost}:${PORT}`);
+    console.log(`[VisionPOS] Web Admin Console available at http://${displayHost}:${PORT}/admin`);
   });
 }
 

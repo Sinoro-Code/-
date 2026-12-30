@@ -47,11 +47,25 @@ bash sync.sh
 
 | 環境變數 | 說明 | 預設值 |
 | :--- | :--- | :--- |
+| `HOST` | 伺服器監聽介面（VPS 範本為 `127.0.0.1`） | `0.0.0.0` |
 | `PORT` | 伺服器監聽埠號 | `3000` |
 | `VISIONPOS_DATA_DIR` | 資料庫 (`store.json` / `media/`) 存放目錄 | `./data` |
 | `VISIONPOS_ADMIN_PIN` | 管理員登入與敏感操作保護 PIN 碼 | 未設定（免密碼模式） |
+| `VISIONPOS_CORS_ORIGIN` | 允許的跨來源 Origin（逗號分隔） | `*` |
+| `VISIONPOS_ALLOW_APK_ORIGIN` | 限制網域時是否自動允許 Android APK (`https://visionpos.local`) | `true` |
 | `GDRIVE_SERVICE_ACCOUNT_JSON` | Google Service Account 金鑰 JSON（亦可於 `/admin` 介面貼上設定） | 未設定 |
 | `GDRIVE_FOLDER_ID` | Google Drive 備份目標資料夾 ID | `1v9enQ0C-naqv4HCX1zn_p4Wt7NPiOJnd` |
 | `GDRIVE_BACKUP_FILE_ID` | 指定原地覆寫的雲端備份檔案 ID（選填） | 自動比對檔名 |
 | `GDRIVE_AUTO_SYNC_INTERVAL_SEC` | 背景自動檢查異動並備份的間隔秒數（`0` 為關閉，啟用最低 `30`） | `0` |
 
+## 方案 C：雲端 VPS + Caddy 自動 HTTPS 一鍵部署與 Android APK 連線
+
+儲存庫內建 [deploy/](./deploy) 部署套件（支援 Ubuntu / Debian 與 Fedora / RHEL）：
+
+```bash
+# 先將網域 A/AAAA DNS 指向 VPS，再執行一鍵安裝腳本
+sudo bash deploy/vps-install.sh --domain jiku.yourdomain.com --pin 123456
+```
+
+- 包含 [deploy/Caddyfile](./deploy/Caddyfile)（自動 HTTPS、`10MB` 請求上限、`/api/events*` SSE 停用壓縮與緩衝）、[deploy/jiku-server.service](./deploy/jiku-server.service)（強化隔離 systemd、`MemoryMax=512M`、`ProtectSystem=strict`）與 [deploy/jiku-system.env.example](./deploy/jiku-system.env.example)。
+- **Android APK / 單檔版 `即庫系統.html` 連線**：開啟 App 後點選取景窗右上角 `離線` 狀態膠囊，輸入 VPS 網址（例如 `https://jiku.yourdomain.com`）與選填管理員 PIN 碼（供刪除商品時攜帶 `X-Admin-Pin`），驗證成功即自動重送離線待同步佇列並開啟 SSE 即時同步（後台裝置名稱顯示為 `Android-APK`）。未設定網址時維持 100% 離線單機運作。
