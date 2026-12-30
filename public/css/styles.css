@@ -157,13 +157,11 @@ button:focus-visible,
   .viewport-section {
     position: relative;
     top: 0;
+    padding: 10px 10px 0;
   }
 
   .viewport-container {
-    border-radius: 0 0 var(--radius-lg) var(--radius-lg) !important;
-    border-top: none !important;
-    border-left: none !important;
-    border-right: none !important;
+    border-radius: var(--radius-lg);
   }
 
   .merchant-main-panel {

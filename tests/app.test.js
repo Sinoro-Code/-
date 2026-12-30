@@ -2243,5 +2243,11 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     const installScript = fs.readFileSync(path.join(repoRoot, 'deploy/vps-install.sh'), 'utf8');
     assert.ok(installScript.includes('VISIONPOS_ALLOW_APK_ORIGIN=true'));
     assert.ok(installScript.includes('/api/health'));
+
+    const stylesCss = fs.readFileSync(path.join(repoRoot, 'public/css/styles.css'), 'utf8');
+    assert.ok(stylesCss.includes('border-radius: var(--radius-lg);'));
+    assert.equal(stylesCss.includes('border-radius: 0 0 var(--radius-lg) var(--radius-lg)'), false);
+    assert.equal(stylesCss.includes('border-top: none !important;'), false);
+    assert.ok(stylesCss.includes('padding: 10px 10px 0;'));
   });
 });
