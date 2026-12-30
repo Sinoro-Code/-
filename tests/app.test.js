@@ -2248,6 +2248,6 @@ describe('app.js Phase 1 & Phase 2 suite', () => {
     assert.ok(stylesCss.includes('border-radius: var(--radius-lg);'));
     assert.equal(stylesCss.includes('border-radius: 0 0 var(--radius-lg) var(--radius-lg)'), false);
     assert.equal(stylesCss.includes('border-top: none !important;'), false);
-    assert.ok(stylesCss.includes('padding: 15px 15px 0;'));
+    assert.ok(stylesCss.includes('padding: 20px 20px 0;'));
   });
 });
